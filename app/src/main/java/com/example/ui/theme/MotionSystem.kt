@@ -143,15 +143,11 @@ object MotionTokens {
 
     fun <T> standardTween(reduceMotion: Boolean): FiniteAnimationSpec<T> =
         if (reduceMotion) tween(durationMillis = 90) else tween(durationMillis = StandardMs, easing = EmphasizedDecelerate)
-
-    fun <T> heroTween(reduceMotion: Boolean): FiniteAnimationSpec<T> =
-        if (reduceMotion) tween(durationMillis = 110) else tween(durationMillis = HeroMs, easing = EmphasizedDecelerate)
 }
 
 /**
- * Principle #5: Rubber Banding — asymptotic resistance past a physical boundary.
- * Smoothly damps excess displacement using `limit + maxOverflow * (1 - 1 / (1 + k * excess))`
- * so over-drags feel weighted and elastic instead of stopping against a rigid wall.
+ * Asymptotic rubber-banding resistance past a physical boundary so over-drags feel weighted
+ * and elastic instead of stopping against a rigid wall.
  */
 fun rubberBandDrag(
     rawOffset: Float,
@@ -167,7 +163,6 @@ fun rubberBandDrag(
 }
 
 /**
- * Principle #4 (Squash and Stretch) + #6 (Doherty Threshold):
  * GPU-only press deformation inside `graphicsLayer {}` — zero relayout and zero recomposition.
  * Subtly widens X while compressing Y on touch-down, then springs smoothly back on release.
  */
@@ -197,10 +192,8 @@ fun Modifier.tactileSquashPress(
 }
 
 /**
- * Principle #3 (Staggering) + #9 (Slow In, Slow Out) + Zero-Lag Budget:
- * Cascades ONLY the first 6 visible items (`index <= maxAnimatedIndex`) once on initial mount
- * using pure GPU `graphicsLayer` translationY + alpha. Recycled/scrolled items beyond the cap
- * incur ZERO delay and ZERO animation work.
+ * Cascades only the first `maxAnimatedIndex + 1` items once on initial mount via GPU translationY + alpha.
+ * Recycled/scrolled items beyond the cap incur zero delay and zero animation work.
  */
 fun Modifier.staggeredMountReveal(
     index: Int,
@@ -245,8 +238,7 @@ fun Modifier.staggeredMountReveal(
 }
 
 /**
- * Principle #6 (Doherty Threshold):
- * Ultra-lightweight GPU shimmer sweep for skeleton placeholders and resolving states.
+ * Lightweight GPU shimmer sweep for skeleton placeholders and resolving states.
  * Halts automatically when inactive or when Reduce Motion is enabled.
  */
 fun Modifier.shimmerSweep(
@@ -292,8 +284,7 @@ fun Modifier.shimmerSweep(
 }
 
 /**
- * Principle #19 (Peak-End Rule) + #2 (Origin Awareness) + #16 (Secondary Action):
- * Celebratory, non-intrusive milestone confirmation pill for rewarding moments
+ * Non-intrusive milestone confirmation pill for rewarding moments
  * (liking a track, saving a playlist/queue, completing downloads, finishing onboarding).
  */
 @Composable

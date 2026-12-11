@@ -22,12 +22,15 @@ import com.example.data.model.MoodCategoryItem
 import com.example.data.model.OnboardingArtistOption
 import com.example.data.model.OnboardingGenreOption
 import com.example.data.model.PagedPlaylistTracksResult
+import com.example.data.model.PendingSharedMedia
 import com.example.data.model.PlaylistItem
 import com.example.data.model.RelatedArtistItem
 import com.example.data.model.SearchArtistItem
+import com.example.data.model.SharedLinkKind
 import com.example.data.model.SongItem
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.TimeOfDayShelfData
+import com.example.data.remote.AmazonMusicPlaylistExtractor
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.net.URLDecoder
@@ -545,12 +548,16 @@ class MusicRepository(
                 jsonParser.decodeFromString(ListSerializer(SongItem.serializer()), entity.tracksJson)
             }.getOrDefault(emptyList())
 
-            // Detect legacy/fallback Spotify imports that didn't store real spotify_trk_ items
+            // Detect legacy/fallback Spotify or Amazon user-playlist imports that didn't store real extracted tracks
             val isStaleSpotifyImport = entity.id.startsWith("imported_spotify_") &&
                 rawPreloaded.isNotEmpty() &&
                 rawPreloaded.none { it.id.startsWith("spotify_trk_") }
+            val isStaleAmazonUserImport = entity.id.startsWith("imported_amazon_") &&
+                AmazonMusicPlaylistExtractor.isUserPlaylistUrl(entity.remotePlaylistId) &&
+                rawPreloaded.isNotEmpty() &&
+                rawPreloaded.none { it.id.startsWith("amazon_trk_") }
 
-            val deduped = if (isStaleSpotifyImport) {
+            val deduped = if (isStaleSpotifyImport || isStaleAmazonUserImport) {
                 playlistTracksCache.remove(entity.id)
                 emptyList()
             } else {
@@ -563,11 +570,12 @@ class MusicRepository(
             }
 
             val resolvedPlatform = when {
-                entity.id.startsWith("custom_pl_") -> "Custom"
+                entity.id.startsWith("custom_") -> "Custom"
+                entity.id.startsWith("imported_amazon_") -> "Amazon Music"
                 entity.id.startsWith("imported_spotify_") || entity.id.startsWith("spotify_pl_") -> "Spotify"
                 entity.id.startsWith("imported_ytm_") || entity.id.startsWith("ytm_pl_") -> "YouTube Music"
                 entity.id.startsWith("imported_saavn_") || entity.id.startsWith("saavn_pl_") -> "JioSaavn"
-                entity.id.startsWith("deezer_pl_") -> "Deezer"
+                entity.id.startsWith("imported_deezer_") || entity.id.startsWith("deezer_pl_") -> "Deezer"
                 entity.sourcePlatform.equals("Spiral", ignoreCase = true) ||
                     entity.sourcePlatform.equals("Echoic", ignoreCase = true) ||
                     entity.sourcePlatform.isBlank() -> "Spotify"
@@ -577,7 +585,7 @@ class MusicRepository(
             PlaylistItem(
                 id = entity.id,
                 title = entity.title,
-                subtitle = if (deduped.isNotEmpty() && entity.id.startsWith("custom_pl_")) {
+                subtitle = if (deduped.isNotEmpty() && entity.id.startsWith("custom_")) {
                     "Custom Playlist • ${deduped.size} songs"
                 } else if (deduped.isNotEmpty()) {
                     "${resolvedPlatform} • ${deduped.size} songs"
@@ -595,8 +603,17 @@ class MusicRepository(
         }
     }
 
-    suspend fun deleteImportedPlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+    internal fun invalidatePlaylistCaches(playlistId: String) {
         playlistTracksCache.remove(playlistId)
+        playlistFullSnapshotCache.remove(playlistId)
+        val pagePrefix = "${playlistId}_p"
+        playlistPageCache.keys.filter { it.startsWith(pagePrefix) }.forEach { key ->
+            playlistPageCache.remove(key)
+        }
+    }
+
+    suspend fun deleteImportedPlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        invalidatePlaylistCaches(playlistId)
         musicDao?.deleteImportedPlaylistById(playlistId)
     }
 
@@ -877,16 +894,43 @@ class MusicRepository(
     }
 
     /**
-     * Re-fetches the latest tracks from the remote source platform (Spotify, JioSaavn, YouTube Music, Deezer)
-     * and updates both the in-memory cache and Room database.
+     * Re-fetches the latest tracks from the remote source platform (Amazon Music, Spotify,
+     * JioSaavn, YouTube Music, Deezer) and updates in-memory caches and Room persistence.
      */
     suspend fun syncPlaylistFromRemote(playlist: PlaylistItem): Result<PlaylistItem> = withContext(Dispatchers.IO) {
         runCatching {
-            playlistTracksCache.remove(playlist.id)
+            invalidatePlaylistCaches(playlist.id)
             val freshPlaylist = when {
+                (playlist.id.startsWith("imported_amazon_") || playlist.sourcePlatform.equals("Amazon Music", ignoreCase = true)) &&
+                    playlist.remotePlaylistId.isNotBlank() -> {
+                    val targetUrl = if (playlist.remotePlaylistId.startsWith("http", ignoreCase = true)) {
+                        playlist.remotePlaylistId
+                    } else {
+                        "https://music.amazon.com/playlists/${playlist.remotePlaylistId}"
+                    }
+                    fetchAmazonMusicPlaylist(targetUrl, fallbackTitleHint = playlist.searchFallbackQuery.ifBlank { playlist.title })
+                        .copy(id = playlist.id)
+                }
                 (playlist.id.startsWith("imported_spotify_") || playlist.sourcePlatform.equals("Spotify", ignoreCase = true)) &&
                     playlist.remotePlaylistId.isNotBlank() -> {
                     fetchSpotifyPlaylistById(playlist.remotePlaylistId).copy(id = playlist.id)
+                }
+                (playlist.id.startsWith("imported_ytm_") || playlist.id.startsWith("ytm_pl_") || playlist.sourcePlatform.equals("YouTube Music", ignoreCase = true)) &&
+                    playlist.remotePlaylistId.isNotBlank() -> {
+                    fetchYouTubePlaylistById(playlist.remotePlaylistId, fallbackTitle = playlist.searchFallbackQuery.ifBlank { playlist.title })
+                        .copy(id = playlist.id, category = playlist.category.ifBlank { "Imported" })
+                }
+                (playlist.id.startsWith("imported_deezer_") || playlist.id.startsWith("deezer_pl_") || playlist.sourcePlatform.equals("Deezer", ignoreCase = true)) &&
+                    playlist.remotePlaylistId.isNotBlank() -> {
+                    fetchDeezerPlaylistById(playlist.remotePlaylistId)
+                        .copy(id = playlist.id, category = playlist.category.ifBlank { "Imported" })
+                }
+                playlist.id.startsWith("imported_saavn_") && playlist.remotePlaylistId.isNotBlank() -> {
+                    val reimported = fetchJioSaavnPlaylistByTokenOrId(
+                        tokenOrId = playlist.remotePlaylistId,
+                        fallbackTitle = playlist.searchFallbackQuery.ifBlank { playlist.title }
+                    )
+                    reimported.copy(id = playlist.id)
                 }
                 else -> {
                     val freshTracks = fetchPlaylistTracks(playlist.copy(preloadedTracks = emptyList()))
@@ -897,14 +941,43 @@ class MusicRepository(
                     )
                 }
             }
-            if (freshPlaylist.preloadedTracks.isNotEmpty()) {
-                playlistTracksCache[freshPlaylist.id] = freshPlaylist.preloadedTracks
+
+            val stableArtwork = freshPlaylist.artworkUrl.ifBlank {
+                playlist.artworkUrl.ifBlank {
+                    freshPlaylist.preloadedTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty()
+                }
             }
-            val existingInDb = musicDao?.getImportedPlaylistById(freshPlaylist.id)
+            val finalPlaylist = if (stableArtwork != freshPlaylist.artworkUrl) {
+                freshPlaylist.copy(artworkUrl = stableArtwork)
+            } else {
+                freshPlaylist
+            }
+
+            if (finalPlaylist.preloadedTracks.isNotEmpty()) {
+                playlistTracksCache[finalPlaylist.id] = finalPlaylist.preloadedTracks
+                playlistFullSnapshotCache[finalPlaylist.id] = finalPlaylist.preloadedTracks
+                finalPlaylist.preloadedTracks.forEach { songMetadataCache[it.id] = it }
+            }
+            val existingInDb = musicDao?.getImportedPlaylistById(finalPlaylist.id)
             if (existingInDb != null) {
-                savePlaylistToFavorites(freshPlaylist, freshPlaylist.preloadedTracks)
+                val serialized = runCatching {
+                    jsonParser.encodeToString(ListSerializer(SongItem.serializer()), finalPlaylist.preloadedTracks)
+                }.getOrDefault("[]")
+                musicDao.insertImportedPlaylist(
+                    existingInDb.copy(
+                        title = finalPlaylist.title,
+                        subtitle = finalPlaylist.subtitle,
+                        artworkUrl = finalPlaylist.artworkUrl,
+                        sourcePlatform = finalPlaylist.sourcePlatform,
+                        remotePlaylistId = finalPlaylist.remotePlaylistId,
+                        searchFallbackQuery = finalPlaylist.searchFallbackQuery,
+                        trackCount = finalPlaylist.trackCount,
+                        tracksJson = serialized,
+                        addedAt = System.currentTimeMillis()
+                    )
+                )
             }
-            freshPlaylist
+            finalPlaylist
         }
     }
 
@@ -1426,7 +1499,8 @@ class MusicRepository(
             !seedSong.id.startsWith("saavn_") &&
             !seedSong.id.startsWith("itunes_") &&
             !seedSong.id.startsWith("deezer_") &&
-            !seedSong.id.startsWith("spotify_")
+            !seedSong.id.startsWith("spotify_") &&
+            !seedSong.id.startsWith("amazon_")
 
         val ytVideoId = if (isDirectYtId) {
             seedSong.id
@@ -2253,9 +2327,11 @@ class MusicRepository(
         val effectivePlatform = playlist.sourcePlatform
             .takeIf { it.isNotBlank() && !it.equals("Echoic", ignoreCase = true) && !it.equals("Spiral", ignoreCase = true) }
             ?: when {
+                playlist.id.startsWith("custom_") -> "Custom"
+                playlist.id.startsWith("imported_amazon_") -> "Amazon Music"
                 playlist.id.startsWith("imported_spotify_") || playlist.id.startsWith("spotify_pl_") -> "Spotify"
                 playlist.id.startsWith("imported_ytm_") || playlist.id.startsWith("ytm_pl_") -> "YouTube Music"
-                playlist.id.startsWith("deezer_pl_") -> "Deezer"
+                playlist.id.startsWith("imported_deezer_") || playlist.id.startsWith("deezer_pl_") -> "Deezer"
                 else -> "JioSaavn"
             }
 
@@ -2284,8 +2360,242 @@ class MusicRepository(
 
     internal fun extractPlaylistUrlFromInput(rawInput: String): String {
         val trimmed = rawInput.trim()
-        val urlMatch = Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE).find(trimmed)
-        return urlMatch?.value?.trimEnd('.', ',', ')') ?: trimmed
+        val urlMatch = Regex("https?://[^\\s\"'<>\\]]+", RegexOption.IGNORE_CASE).find(trimmed)
+        if (urlMatch != null) {
+            return urlMatch.value.trimEnd('.', ',', ';', ')', ']', '!', '>')
+        }
+        val bareDomainMatch = Regex(
+            """(?:music\.amazon\.[a-z.]+|www\.amazon\.[a-z.]+/music|amzn\.[a-z]+|a\.co|open\.spotify\.com|spotify\.link|spoti\.fi|music\.youtube\.com|youtube\.com|youtu\.be|deezer\.com|deezer\.page\.link|dzr\.page\.link|jiosaavn\.com|saavn\.com)/[^\s"'<>\]!]+""",
+            RegexOption.IGNORE_CASE
+        ).find(trimmed)
+        if (bareDomainMatch != null) {
+            return "https://" + bareDomainMatch.value.trimEnd('.', ',', ';', ')', ']', '!', '>')
+        }
+        return trimmed
+    }
+
+    internal fun extractAmazonShareTitleHint(rawInput: String, extractedUrl: String): String {
+        val withoutUrl = rawInput.replace(extractedUrl, " ").trim()
+        if (withoutUrl.length < 3) return ""
+        val cleaned = withoutUrl
+            .replace(Regex("""^Check\s+out\s+this\s+playlist\s+on\s+Amazon\s+Music\s*:?\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^Check\s+out\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^Listen\s+to\s+(?:the\s+)?""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s+(?:playlist\s+)?on\s+Amazon\s+Music.*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .trim(':', '-', '•', '"', '\'')
+            .trim()
+        return if (cleaned.length in 2..90 && !cleaned.equals("Amazon Music", ignoreCase = true)) cleaned else ""
+    }
+
+    private suspend fun expandShortUrl(url: String): String {
+        val lower = url.lowercase()
+        val needsExpand = lower.contains("spotify.link") ||
+            lower.contains("spoti.fi") ||
+            lower.contains("amzn.to") ||
+            lower.contains("a.co/") ||
+            lower.contains("amzn.eu") ||
+            lower.contains("amzn.in") ||
+            lower.contains("amzn.asia") ||
+            lower.contains("deezer.page.link") ||
+            lower.contains("dzr.page.link") ||
+            lower.contains("youtu.be")
+        if (!needsExpand) return url
+
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                )
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+            okHttpClient.newCall(req).awaitResponse().use { resp ->
+                val resolved = resp.request.url.toString()
+                val resolvedLower = resolved.lowercase()
+                val stillShort = resolvedLower.contains("amzn.") ||
+                    resolvedLower.contains("a.co/") ||
+                    resolvedLower.contains("spotify.link") ||
+                    resolvedLower.contains("spoti.fi") ||
+                    resolvedLower.contains("deezer.page.link")
+                if (!stillShort) return@use resolved
+
+                val body = resp.body?.string().orEmpty()
+                AmazonMusicPlaylistExtractor.extractHtmlRedirectTarget(body)
+                    ?: Regex("""https?://music\.amazon\.[^"'\s<>\\]+""", RegexOption.IGNORE_CASE)
+                        .find(body)?.value
+                    ?: resolved
+            }
+        }.getOrDefault(url)
+    }
+
+    fun classifySharedInput(rawText: String): PendingSharedMedia? {
+        val extracted = extractPlaylistUrlFromInput(rawText)
+        if (!extracted.startsWith("http://", ignoreCase = true) &&
+            !extracted.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        val lower = extracted.lowercase()
+        val platform = when {
+            AmazonMusicPlaylistExtractor.isAmazonMusicUrl(lower) -> "Amazon Music"
+            lower.contains("spotify.com") || lower.contains("spotify.link") || lower.contains("spoti.fi") -> "Spotify"
+            lower.contains("music.youtube.com") || lower.contains("youtube.com") || lower.contains("youtu.be") -> "YouTube Music"
+            lower.contains("deezer.com") || lower.contains("deezer.page.link") || lower.contains("dzr.page.link") -> "Deezer"
+            lower.contains("jiosaavn.com") || lower.contains("saavn.com") -> "JioSaavn"
+            else -> "Music Link"
+        }
+
+        val isPlaylist = lower.contains("/playlist") ||
+            lower.contains("/user-playlists") ||
+            lower.contains("/my/playlists") ||
+            lower.contains("list=") ||
+            lower.contains("/featured/") ||
+            lower.contains("/s/playlist") ||
+            lower.contains("amzn.to") ||
+            lower.contains("a.co") ||
+            lower.contains("amzn.eu") ||
+            lower.contains("amzn.in") ||
+            lower.contains("amzn.asia") ||
+            lower.contains("spotify.link") ||
+            lower.contains("spoti.fi") ||
+            lower.contains("deezer.page.link") ||
+            lower.contains("dzr.page.link")
+
+        val isExplicitTrack = (lower.contains("/track") && !lower.contains("playlist")) ||
+            (lower.contains("/song") && !lower.contains("playlist")) ||
+            ((lower.contains("watch?v=") || lower.contains("youtu.be/")) && !lower.contains("list="))
+
+        return PendingSharedMedia(
+            rawText = rawText.trim(),
+            extractedUrl = extracted,
+            platform = platform,
+            kind = if (isExplicitTrack && !isPlaylist) SharedLinkKind.TRACK else SharedLinkKind.PLAYLIST
+        )
+    }
+
+    suspend fun resolveTrackFromSharedUrl(rawInput: String): Result<SongItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val extractedUrl = extractPlaylistUrlFromInput(rawInput)
+            require(extractedUrl.isNotBlank()) { "No valid link found" }
+            val resolvedUrl = expandShortUrl(extractedUrl)
+            val lower = resolvedUrl.lowercase()
+
+            when {
+                lower.contains("youtube.com") || lower.contains("youtu.be") -> {
+                    val videoId = Regex("""(?:[?&]v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})""")
+                        .find(resolvedUrl)?.groupValues?.getOrNull(1)
+                        ?: throw IllegalArgumentException("Could not find a YouTube track ID in this link")
+                    val oembedText = runCatching {
+                        httpGet("https://www.youtube.com/oembed?url=${urlEncode("https://www.youtube.com/watch?v=$videoId")}&format=json")
+                    }.getOrDefault("")
+                    val oembedObj = runCatching { jsonParser.parseToJsonElement(oembedText).objOrNull() }.getOrNull()
+                    val rawTitle = decodeHtmlEntities(oembedObj?.get("title")?.strOrNull().orEmpty())
+                        .ifBlank { "YouTube Track" }
+                    val author = decodeHtmlEntities(oembedObj?.get("author_name")?.strOrNull().orEmpty())
+                    val (cleanTitle, cleanArtist) = splitVideoTitleAndArtist(rawTitle, author)
+                    val art = oembedObj?.get("thumbnail_url")?.strOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                    SongItem(
+                        id = videoId,
+                        title = cleanTitle,
+                        artist = cleanArtist,
+                        durationMs = 210_000L,
+                        artworkUrl = art,
+                        streamUrl = "",
+                        albumName = "Shared Track",
+                        moodCategory = "Trending"
+                    ).also { songMetadataCache[it.id] = it }
+                }
+
+                lower.contains("spotify.com") -> {
+                    val oembedText = runCatching {
+                        httpGet("https://open.spotify.com/oembed?url=${urlEncode(resolvedUrl.substringBefore("?"))}")
+                    }.getOrDefault("")
+                    val oembedObj = runCatching { jsonParser.parseToJsonElement(oembedText).objOrNull() }.getOrNull()
+                    val rawTitle = decodeHtmlEntities(oembedObj?.get("title")?.strOrNull().orEmpty())
+                        .removeSuffix(" | Spotify")
+                        .trim()
+                    val query = rawTitle.ifBlank {
+                        resolvedUrl.substringBefore("?").substringAfterLast("/").replace("-", " ").trim()
+                    }
+                    require(query.isNotBlank()) { "Could not read Spotify song details" }
+                    val matched = searchJioSaavnCatalog(query, limit = 8).firstOrNull()
+                        ?: searchInnerTubeWebRemix(query).firstOrNull()
+                        ?: throw IllegalArgumentException("Could not find \"$query\" to stream")
+                    matched
+                }
+
+                lower.contains("deezer.com") -> {
+                    val trackId = Regex("""/track/(\d+)""").find(resolvedUrl)?.groupValues?.getOrNull(1)
+                        ?: throw IllegalArgumentException("Could not find a Deezer track ID in this link")
+                    val text = httpGet("https://api.deezer.com/track/$trackId")
+                    val obj = jsonParser.parseToJsonElement(text).objOrNull()
+                        ?: throw IllegalArgumentException("Could not load Deezer track")
+                    val title = obj["title"].strOrNull() ?: throw IllegalArgumentException("Could not load Deezer track")
+                    val artist = obj["artist"].objOrNull()?.get("name").strOrNull() ?: "Unknown Artist"
+                    val durSec = obj["duration"].longValOrNull() ?: 210L
+                    val albumObj = obj["album"].objOrNull()
+                    val art = albumObj?.get("cover_xl").strOrNull()
+                        ?: albumObj?.get("cover_big").strOrNull()
+                        ?: albumObj?.get("cover_medium").strOrNull()
+                        .orEmpty()
+                    SongItem(
+                        id = "deezer_$trackId",
+                        title = title,
+                        artist = artist,
+                        durationMs = durSec * 1000L,
+                        artworkUrl = art,
+                        streamUrl = "",
+                        albumName = albumObj?.get("title").strOrNull() ?: "Single",
+                        moodCategory = "Trending"
+                    ).also { songMetadataCache[it.id] = it }
+                }
+
+                lower.contains("jiosaavn.com") || lower.contains("saavn.com") -> {
+                    val slug = resolvedUrl.substringBefore("?").trimEnd('/')
+                        .substringAfterLast("/")
+                        .replace("-", " ")
+                        .replace("_", " ")
+                        .trim()
+                    val fallbackQuery = resolvedUrl.substringBefore("?").trimEnd('/')
+                        .split("/").dropLast(1).lastOrNull()?.replace("-", " ").orEmpty()
+                    val query = fallbackQuery.ifBlank { slug }
+                    searchJioSaavnCatalog(query, limit = 8).firstOrNull()
+                        ?: throw IllegalArgumentException("Could not locate JioSaavn song")
+                }
+
+                AmazonMusicPlaylistExtractor.isAmazonMusicUrl(lower) -> {
+                    val meta = AmazonMusicPlaylistExtractor.extractSingleTrackMetadata(
+                        rawUrl = resolvedUrl,
+                        okHttpClient = okHttpClient,
+                        appContext = appContextRef
+                    )
+                    val query = listOfNotNull(meta?.first, meta?.second?.takeIf { it.isNotBlank() })
+                        .joinToString(" ")
+                        .ifBlank { AmazonMusicPlaylistExtractor.extractReadableSlugTitle(resolvedUrl) }
+                    require(query.isNotBlank()) { "Could not read Amazon Music track info" }
+                    searchJioSaavnCatalog(query, limit = 8).firstOrNull()
+                        ?: searchInnerTubeWebRemix(query).firstOrNull()
+                        ?: throw IllegalArgumentException("Could not find \"$query\" to stream")
+                }
+
+                else -> {
+                    val slug = resolvedUrl.substringBefore("?").trimEnd('/')
+                        .substringAfterLast("/")
+                        .replace("-", " ")
+                        .replace("_", " ")
+                        .trim()
+                    require(slug.isNotBlank()) { "Unsupported track link" }
+                    searchJioSaavnCatalog(slug, limit = 8).firstOrNull()
+                        ?: throw IllegalArgumentException("Could not find track for \"$slug\"")
+                }
+            }
+        }
     }
 
     internal data class SpotifyParsedTrack(
@@ -2441,10 +2751,6 @@ class MusicRepository(
         )
     }
 
-    internal fun extractSpotifyEmbedTrackPairs(embedHtml: String): List<Pair<String, String>> {
-        return extractSpotifyEmbedPlaylist(embedHtml).tracks.map { it.title to it.artist }
-    }
-
     private suspend fun fetchSpotifyPlaylistById(playlistId: String): PlaylistItem = coroutineScope {
         val canonicalSpotifyUrl = "https://open.spotify.com/playlist/$playlistId"
         val oembedDef = async {
@@ -2536,34 +2842,503 @@ class MusicRepository(
         )
     }
 
+    private suspend fun fetchAmazonMusicPlaylist(
+        resolvedUrl: String,
+        fallbackTitleHint: String = ""
+    ): PlaylistItem {
+        val extracted = AmazonMusicPlaylistExtractor.extractPlaylist(
+            rawUrl = resolvedUrl,
+            okHttpClient = okHttpClient,
+            appContext = appContextRef
+        )
+        val effectiveTitle = extracted.title
+            .takeIf { it.isNotBlank() && !it.equals("Amazon Music Playlist", ignoreCase = true) }
+            ?: fallbackTitleHint.ifBlank { extracted.title }
+                .ifBlank { "Amazon Music Playlist" }
+
+        val extractedSongs = deduplicatePlaylistTracks(
+            AmazonMusicPlaylistExtractor.toSongItems(
+                tracks = extracted.tracks,
+                playlistTitle = effectiveTitle,
+                fallbackArtwork = extracted.artworkUrl
+            )
+        )
+
+        if (extractedSongs.isNotEmpty()) {
+            extractedSongs.forEach { songMetadataCache[it.id] = it }
+            val art = extracted.artworkUrl.ifBlank {
+                extractedSongs.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+                    ?: "https://c.saavncdn.com/editorial/Top50India_20231012110000_500x500.jpg"
+            }
+            return PlaylistItem(
+                id = "imported_amazon_${extracted.playlistId}",
+                title = effectiveTitle,
+                subtitle = "Amazon Music • ${extractedSongs.size} songs",
+                artworkUrl = art,
+                category = "Imported",
+                sourcePlatform = "Amazon Music",
+                remotePlaylistId = extracted.canonicalUrl,
+                searchFallbackQuery = effectiveTitle,
+                trackCount = extractedSongs.size,
+                preloadedTracks = extractedSongs
+            )
+        }
+
+        // Never fabricate random title-search songs for personal Amazon user playlists (/user-playlists/)
+        if (extracted.isUserPlaylist || AmazonMusicPlaylistExtractor.isUserPlaylistUrl(resolvedUrl)) {
+            throw IllegalStateException(
+                "Could not read tracks from this Amazon Music playlist. Please ensure it is set to Public in Amazon Music and try again."
+            )
+        }
+
+        // Title-Match & Featured-Artist Fallback ONLY for editorial /playlists/ links when exact rows are unavailable
+        val rawTitleQuery = effectiveTitle
+            .takeIf { !it.equals("Amazon Music Playlist", ignoreCase = true) }
+            .orEmpty()
+        val cleanedTitleQuery = rawTitleQuery
+            .replace(Regex("""\s+by\s+[^-–|]+$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""[^\p{L}\p{N}\s'&+-]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val searchQueries = listOf(rawTitleQuery, cleanedTitleQuery)
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinct()
+
+        var matchedPlaylist: PlaylistItem? = null
+        var fallbackTracks: List<SongItem> = emptyList()
+
+        // 1. Try matching a full playlist by title across JioSaavn and Deezer
+        for (q in searchQueries) {
+            if (fallbackTracks.isNotEmpty()) break
+            val (saavnMatches, deezerMatches) = coroutineScope {
+                val sDef = async { runCatching { searchJioSaavnPlaylists(q, "Imported", "Amazon Music") }.getOrDefault(emptyList()) }
+                val dDef = async { runCatching { searchDeezerPlaylists(q) }.getOrDefault(emptyList()) }
+                sDef.await() to dDef.await()
+            }
+            val saavnHit = saavnMatches.firstOrNull()
+            if (saavnHit != null && saavnHit.remotePlaylistId.isNotBlank()) {
+                val tracks = deduplicatePlaylistTracks(
+                    runCatching { fetchJioSaavnPlaylistDetails(saavnHit.remotePlaylistId, "Imported") }.getOrDefault(emptyList())
+                )
+                if (tracks.isNotEmpty()) {
+                    matchedPlaylist = saavnHit
+                    fallbackTracks = tracks
+                    break
+                }
+            }
+            val deezerHit = deezerMatches.firstOrNull()
+            if (deezerHit != null && deezerHit.remotePlaylistId.isNotBlank()) {
+                val tracks = deduplicatePlaylistTracks(
+                    runCatching { fetchDeezerPlaylistDetails(deezerHit.remotePlaylistId, "Imported") }.getOrDefault(emptyList())
+                )
+                if (tracks.isNotEmpty()) {
+                    matchedPlaylist = deezerHit
+                    fallbackTracks = tracks
+                    break
+                }
+            }
+        }
+
+        // 2. If featured artists were parsed from Amazon's `og:description`, fetch their top tracks
+        if (fallbackTracks.isEmpty() && extracted.featuredArtists.isNotEmpty()) {
+            val artistTracks = coroutineScope {
+                extracted.featuredArtists.take(5).map { artist ->
+                    async {
+                        runCatching { searchJioSaavnCatalog(artist, page = 1, limit = 6) }.getOrDefault(emptyList())
+                            .ifEmpty { runCatching { searchInnerTubeWebRemix(artist) }.getOrDefault(emptyList()).take(6) }
+                    }
+                }.flatMap { it.await() }
+            }
+            fallbackTracks = deduplicatePlaylistTracks(artistTracks).take(25)
+        }
+
+        // 3. Direct track catalog search by playlist title
+        if (fallbackTracks.isEmpty()) {
+            for (q in searchQueries) {
+                val directTracks = deduplicatePlaylistTracks(
+                    runCatching { searchJioSaavnCatalog(q, page = 1, limit = 25) }.getOrDefault(emptyList())
+                        .ifEmpty { runCatching { searchInnerTubeWebRemix(q) }.getOrDefault(emptyList()) }
+                )
+                if (directTracks.isNotEmpty()) {
+                    fallbackTracks = directTracks
+                    break
+                }
+            }
+        }
+
+        require(fallbackTracks.isNotEmpty()) {
+            "Could not load this Amazon Music playlist. Please ensure it is set to Public in Amazon Music and try pasting the full share link."
+        }
+
+        fallbackTracks.forEach { songMetadataCache[it.id] = it }
+
+        val finalArt = extracted.artworkUrl
+            .ifBlank { matchedPlaylist?.artworkUrl.orEmpty() }
+            .ifBlank {
+                fallbackTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+                    ?: "https://c.saavncdn.com/editorial/Top50India_20231012110000_500x500.jpg"
+            }
+
+        return PlaylistItem(
+            id = "imported_amazon_${extracted.playlistId}",
+            title = effectiveTitle,
+            subtitle = "Amazon Music • ${fallbackTracks.size} songs",
+            artworkUrl = finalArt,
+            category = "Imported",
+            sourcePlatform = "Amazon Music",
+            remotePlaylistId = extracted.canonicalUrl,
+            searchFallbackQuery = cleanedTitleQuery.ifBlank { effectiveTitle },
+            trackCount = fallbackTracks.size,
+            preloadedTracks = fallbackTracks
+        )
+    }
+
+    private suspend fun fetchYouTubePlaylistById(
+        listId: String,
+        fallbackTitle: String = ""
+    ): PlaylistItem = coroutineScope {
+        val browseId = if (listId.startsWith("VL", ignoreCase = true)) listId else "VL$listId"
+        val oembedDef = async {
+            runCatching {
+                httpGet("https://www.youtube.com/oembed?url=${urlEncode("https://www.youtube.com/playlist?list=$listId")}&format=json")
+            }.getOrDefault("")
+        }
+        val ytmBrowseDef = async {
+            val payload = buildJsonObject {
+                put("browseId", browseId)
+                putJsonObject("context") {
+                    putJsonObject("client") {
+                        put("clientName", "WEB_REMIX")
+                        put("clientVersion", "1.20241118.01.00")
+                        put("hl", "en")
+                        put("gl", resolveUserCountryCode())
+                    }
+                }
+            }
+            runCatching {
+                httpPostJson(
+                    url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                    jsonBody = payload.toString(),
+                    headers = mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                        "Origin" to "https://music.youtube.com",
+                        "Referer" to "https://music.youtube.com/",
+                        "X-YouTube-Client-Name" to "67",
+                        "X-YouTube-Client-Version" to "1.20241118.01.00"
+                    )
+                )
+            }.getOrDefault("")
+        }
+
+        val ytmResponseText = ytmBrowseDef.await()
+        val oembedJson = oembedDef.await()
+        val oembedObj = runCatching { jsonParser.parseToJsonElement(oembedJson).objOrNull() }.getOrNull()
+
+        val ytmRoot = runCatching { jsonParser.parseToJsonElement(ytmResponseText) }.getOrNull()
+        val ytmTrackRenderers = mutableListOf<JsonObject>()
+        if (ytmRoot != null) {
+            collectRenderersByKey(ytmRoot, "musicResponsiveListItemRenderer", ytmTrackRenderers)
+        }
+        var extractedTracks = deduplicatePlaylistTracks(
+            ytmTrackRenderers.mapNotNull { renderer ->
+                parseMusicResponsiveListItem(renderer)?.copy(moodCategory = "Imported")
+            }
+        )
+
+        var headerTitle = ""
+        var headerThumb = ""
+        if (ytmRoot != null) {
+            val headerRenderers = mutableListOf<JsonObject>()
+            collectRenderersByKey(ytmRoot, "musicResponsiveHeaderRenderer", headerRenderers)
+            collectRenderersByKey(ytmRoot, "musicDetailHeaderRenderer", headerRenderers)
+            headerRenderers.firstOrNull()?.let { hdr ->
+                headerTitle = hdr["title"].objOrNull()?.get("runs").arrOrNull()
+                    ?.mapNotNull { it.objOrNull()?.get("text").strOrNull() }
+                    ?.joinToString("")?.trim().orEmpty()
+                val thumbs = hdr["thumbnail"].objOrNull()
+                    ?.get("musicThumbnailRenderer").objOrNull()
+                    ?.get("thumbnail").objOrNull()
+                    ?.get("thumbnails").arrOrNull()
+                    ?: hdr["thumbnail"].objOrNull()
+                        ?.get("croppedSquareThumbnailRenderer").objOrNull()
+                        ?.get("thumbnail").objOrNull()
+                        ?.get("thumbnails").arrOrNull()
+                headerThumb = thumbs?.lastOrNull().objOrNull()?.get("url").strOrNull()
+                    ?.replace(Regex("w\\d+-h\\d+"), "w600-h600")
+                    .orEmpty()
+            }
+        }
+
+        // Fallback to standard YouTube WEB browse endpoint (handles standard YouTube playlists with playlistVideoRenderer)
+        if (extractedTracks.isEmpty()) {
+            val webPayload = buildJsonObject {
+                put("browseId", browseId)
+                putJsonObject("context") {
+                    putJsonObject("client") {
+                        put("clientName", "WEB")
+                        put("clientVersion", "2.20241118.01.00")
+                        put("hl", "en")
+                        put("gl", resolveUserCountryCode())
+                    }
+                }
+            }
+            val webResponseText = runCatching {
+                httpPostJson(
+                    url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                    jsonBody = webPayload.toString(),
+                    headers = mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                        "Origin" to "https://www.youtube.com",
+                        "Referer" to "https://www.youtube.com/",
+                        "X-YouTube-Client-Name" to "1",
+                        "X-YouTube-Client-Version" to "2.20241118.01.00"
+                    )
+                )
+            }.getOrDefault("")
+
+            val webRoot = runCatching { jsonParser.parseToJsonElement(webResponseText) }.getOrNull()
+            if (webRoot != null) {
+                val videoRenderers = mutableListOf<JsonObject>()
+                collectRenderersByKey(webRoot, "playlistVideoRenderer", videoRenderers)
+                extractedTracks = deduplicatePlaylistTracks(
+                    videoRenderers.mapNotNull { vr ->
+                        val vId = vr["videoId"].strOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val rawTitle = vr["title"].objOrNull()?.get("runs").arrOrNull()
+                            ?.mapNotNull { it.objOrNull()?.get("text").strOrNull() }
+                            ?.joinToString("")?.trim()
+                            ?: vr["title"].objOrNull()?.get("simpleText").strOrNull()?.trim()
+                            ?: return@mapNotNull null
+                        val channel = vr["shortBylineText"].objOrNull()?.get("runs").arrOrNull()
+                            ?.mapNotNull { it.objOrNull()?.get("text").strOrNull() }
+                            ?.joinToString("")?.trim()
+                            .orEmpty()
+                        val (cleanTitle, cleanArtist) = splitVideoTitleAndArtist(rawTitle, channel)
+                        val durText = vr["lengthText"].objOrNull()?.get("simpleText").strOrNull()
+                            ?: vr["lengthSeconds"].strOrNull()?.toLongOrNull()?.let { sec -> "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}" }
+                            ?: "3:30"
+                        val thumb = vr["thumbnail"].objOrNull()?.get("thumbnails").arrOrNull()
+                            ?.lastOrNull().objOrNull()?.get("url").strOrNull()
+                            ?.ifBlank { "https://i.ytimg.com/vi/$vId/hqdefault.jpg" }
+                            ?: "https://i.ytimg.com/vi/$vId/hqdefault.jpg"
+                        SongItem(
+                            id = vId,
+                            title = cleanTitle,
+                            artist = cleanArtist,
+                            durationMs = parseDurationMs(durText),
+                            artworkUrl = thumb,
+                            streamUrl = "",
+                            albumName = headerTitle.ifBlank { "YouTube Playlist" },
+                            moodCategory = "Imported"
+                        ).also { songMetadataCache[it.id] = it }
+                    }
+                )
+            }
+        }
+
+        val oembedTitle = decodeHtmlEntities(oembedObj?.get("title")?.strOrNull().orEmpty())
+        val finalTitle = headerTitle
+            .ifBlank { oembedTitle }
+            .ifBlank { fallbackTitle }
+            .ifBlank { "Imported YouTube Playlist" }
+        val oembedThumb = oembedObj?.get("thumbnail_url")?.strOrNull().orEmpty()
+
+        val finalTracks = if (extractedTracks.isNotEmpty()) {
+            extractedTracks
+        } else if (oembedTitle.isNotBlank()) {
+            deduplicatePlaylistTracks(
+                runCatching { searchInnerTubeWebRemix(oembedTitle) }.getOrDefault(emptyList())
+                    .ifEmpty { runCatching { searchJioSaavnCatalog(oembedTitle) }.getOrDefault(emptyList()) }
+            )
+        } else {
+            emptyList()
+        }
+
+        require(finalTracks.isNotEmpty()) {
+            "This YouTube playlist is private or has no playable tracks"
+        }
+
+        val finalArtwork = headerThumb
+            .ifBlank { oembedThumb }
+            .ifBlank { finalTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty() }
+            .ifBlank { "https://c.saavncdn.com/editorial/Top50India_20231012110000_500x500.jpg" }
+
+        PlaylistItem(
+            id = "imported_ytm_$listId",
+            title = finalTitle,
+            subtitle = "YouTube Music • ${finalTracks.size} songs",
+            artworkUrl = finalArtwork,
+            category = "Imported",
+            sourcePlatform = "YouTube Music",
+            remotePlaylistId = listId,
+            searchFallbackQuery = finalTitle,
+            trackCount = finalTracks.size,
+            preloadedTracks = finalTracks
+        )
+    }
+
+    private suspend fun fetchDeezerPlaylistById(playlistId: String): PlaylistItem {
+        val metaJson = runCatching {
+            httpGet("https://api.deezer.com/playlist/$playlistId")
+        }.getOrDefault("")
+        val root = runCatching { jsonParser.parseToJsonElement(metaJson).objOrNull() }.getOrNull()
+        val errorObj = root?.get("error").objOrNull()
+        if (errorObj != null) {
+            throw IllegalArgumentException("This Deezer playlist is private or unavailable")
+        }
+
+        val title = decodeHtmlEntities(root?.get("title")?.strOrNull().orEmpty())
+            .ifBlank { "Deezer Playlist" }
+        val artwork = root?.get("picture_xl")?.strOrNull()
+            ?: root?.get("picture_big")?.strOrNull()
+            ?: root?.get("picture_medium")?.strOrNull()
+            .orEmpty()
+
+        val embeddedTracks = root?.get("tracks")?.objOrNull()?.get("data")?.arrOrNull()
+            ?.mapNotNull { elem ->
+                val obj = elem.objOrNull() ?: return@mapNotNull null
+                val id = obj["id"].longValOrNull()?.toString() ?: obj["id"].strOrNull() ?: return@mapNotNull null
+                val trkTitle = obj["title"].strOrNull() ?: obj["title_short"].strOrNull() ?: return@mapNotNull null
+                val durationSec = obj["duration"].longValOrNull() ?: 180L
+                val artist = obj["artist"].objOrNull()?.get("name").strOrNull() ?: "Unknown Artist"
+                val albumObj = obj["album"].objOrNull()
+                val albumName = albumObj?.get("title").strOrNull() ?: title
+                val coverUrl = albumObj?.get("cover_xl").strOrNull()
+                    ?: albumObj?.get("cover_big").strOrNull()
+                    ?: albumObj?.get("cover_medium").strOrNull()
+                    ?: artwork
+                SongItem(
+                    id = "deezer_$id",
+                    title = trkTitle,
+                    artist = artist,
+                    durationMs = durationSec * 1000L,
+                    artworkUrl = coverUrl,
+                    streamUrl = "",
+                    albumName = albumName,
+                    moodCategory = "Imported"
+                ).also { songMetadataCache[it.id] = it }
+            }
+            .orEmpty()
+
+        val finalTracks = deduplicatePlaylistTracks(
+            if (embeddedTracks.isNotEmpty()) {
+                embeddedTracks
+            } else {
+                fetchDeezerPlaylistDetails(playlistId, "Imported")
+            }
+        )
+        require(finalTracks.isNotEmpty()) {
+            "Could not extract songs from this Deezer playlist"
+        }
+
+        val finalArtwork = artwork.ifBlank {
+            finalTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+                ?: "https://c.saavncdn.com/editorial/Top50India_20231012110000_500x500.jpg"
+        }
+
+        return PlaylistItem(
+            id = "imported_deezer_$playlistId",
+            title = title,
+            subtitle = "Deezer • ${finalTracks.size} songs",
+            artworkUrl = finalArtwork,
+            category = "Imported",
+            sourcePlatform = "Deezer",
+            remotePlaylistId = playlistId,
+            searchFallbackQuery = title,
+            trackCount = finalTracks.size,
+            preloadedTracks = finalTracks
+        )
+    }
+
+    private suspend fun fetchJioSaavnPlaylistByTokenOrId(
+        tokenOrId: String,
+        fallbackTitle: String = ""
+    ): PlaylistItem {
+        val webApiUrl = "https://www.jiosaavn.com/api.php?__call=webapi.get&token=$tokenOrId&type=playlist&p=1&n=60&_format=json&_marker=0&api_version=4&ctx=web6dot0"
+        val webApiRoot = runCatching {
+            jsonParser.parseToJsonElement(httpGet(webApiUrl)).objOrNull()
+        }.getOrNull()
+
+        val directSongs = webApiRoot?.get("list")?.arrOrNull()
+            ?.mapNotNull { parseJioSaavnSongObject(it.objOrNull(), "Imported") }
+            .orEmpty()
+
+        val directTitle = decodeHtmlEntities(
+            webApiRoot?.get("title")?.strOrNull().orEmpty()
+        ).ifBlank {
+            fallbackTitle.ifBlank { "Imported JioSaavn Playlist" }
+        }
+
+        val directImage = webApiRoot?.get("image")?.strOrNull()
+            ?.replace("150x150", "500x500")
+            ?.replace("http://", "https://")
+            .orEmpty()
+
+        val finalTracks = if (directSongs.isNotEmpty()) {
+            deduplicatePlaylistTracks(directSongs)
+        } else {
+            val byId = runCatching { fetchJioSaavnPlaylistDetails(tokenOrId, "Imported") }.getOrDefault(emptyList())
+            if (byId.isNotEmpty()) {
+                deduplicatePlaylistTracks(byId)
+            } else {
+                val searchedPl = runCatching {
+                    searchJioSaavnPlaylists(directTitle, "Imported", "JioSaavn").firstOrNull()
+                }.getOrNull()
+                val fromPl = if (searchedPl != null && searchedPl.remotePlaylistId.isNotBlank()) {
+                    runCatching { fetchJioSaavnPlaylistDetails(searchedPl.remotePlaylistId, "Imported") }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                deduplicatePlaylistTracks(
+                    fromPl.ifEmpty {
+                        runCatching { searchJioSaavnCatalog(directTitle) }.getOrDefault(emptyList())
+                    }
+                )
+            }
+        }
+
+        val finalArt = directImage.ifBlank {
+            finalTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+                ?: "https://c.saavncdn.com/editorial/Top50India_20231012110000_500x500.jpg"
+        }
+
+        return PlaylistItem(
+            id = "imported_saavn_$tokenOrId",
+            title = directTitle,
+            subtitle = "JioSaavn • ${finalTracks.size.coerceAtLeast(1)} songs",
+            artworkUrl = finalArt,
+            category = "Imported",
+            sourcePlatform = "JioSaavn",
+            remotePlaylistId = tokenOrId,
+            searchFallbackQuery = directTitle,
+            trackCount = finalTracks.size.coerceAtLeast(20),
+            preloadedTracks = finalTracks
+        )
+    }
+
     /**
-     * Imports a standalone playlist from a pasted Spotify, YouTube Music, or JioSaavn playlist link,
-     * resolves its cover art & deduplicated full-length tracklist, and persists it in Room.
+     * Imports a standalone playlist from a pasted or shared Amazon Music, Spotify,
+     * YouTube Music, JioSaavn, or Deezer playlist link, resolves its cover art &
+     * deduplicated full-length tracklist, and persists it in Room.
      */
     suspend fun importPlaylistFromUrl(rawInput: String): Result<PlaylistItem> = withContext(Dispatchers.IO) {
         runCatching {
             val extractedUrl = extractPlaylistUrlFromInput(rawInput)
             require(extractedUrl.isNotBlank()) { "Please paste a valid playlist link" }
 
-            // Resolve short links (e.g. spotify.link / spoti.fi) if needed
-            val resolvedUrl = if (
-                extractedUrl.contains("spotify.link", ignoreCase = true) ||
-                extractedUrl.contains("spoti.fi", ignoreCase = true)
-            ) {
-                runCatching {
-                    val req = Request.Builder().url(extractedUrl).get().build()
-                    okHttpClient.newCall(req).awaitResponse().use { resp ->
-                        resp.request.url.toString()
-                    }
-                }.getOrDefault(extractedUrl)
-            } else {
-                extractedUrl
-            }
-
+            // Resolve short links (spotify.link, amzn.to, a.co, deezer.page.link, youtu.be, etc.)
+            val resolvedUrl = expandShortUrl(extractedUrl)
             val lowerUrl = resolvedUrl.lowercase()
 
             val importedPlaylist: PlaylistItem = when {
-                // 1. Spotify Playlist Link (https://open.spotify.com/playlist/{id})
+                // 1. Amazon Music Playlist Link (music.amazon.com / music.amazon.in / amzn.to / amzn.in)
+                AmazonMusicPlaylistExtractor.isAmazonMusicUrl(lowerUrl) -> {
+                    val shareTitleHint = extractAmazonShareTitleHint(rawInput, extractedUrl)
+                    fetchAmazonMusicPlaylist(resolvedUrl, fallbackTitleHint = shareTitleHint)
+                }
+
+                // 2. Spotify Playlist Link (https://open.spotify.com/playlist/{id})
                 lowerUrl.contains("spotify.com") -> {
                     val playlistId = Regex("playlist/([a-zA-Z0-9]+)").find(resolvedUrl)?.groupValues?.getOrNull(1)
                         ?: throw IllegalArgumentException("Could not find a Spotify playlist ID in this link")
@@ -2571,111 +3346,37 @@ class MusicRepository(
                     fetchSpotifyPlaylistById(playlistId)
                 }
 
-                // 2. YouTube Music / YouTube Playlist Link (list=...)
+                // 3. YouTube Music / YouTube Playlist Link (list=...)
                 lowerUrl.contains("youtube.com") || lowerUrl.contains("youtu.be") -> {
                     val listId = Regex("[?&]list=([a-zA-Z0-9_-]+)").find(resolvedUrl)?.groupValues?.getOrNull(1)
                         ?: throw IllegalArgumentException("Could not find a playlist 'list=' ID in this YouTube link")
 
-                    val oembedJson = runCatching {
-                        httpGet("https://www.youtube.com/oembed?url=${urlEncode("https://www.youtube.com/playlist?list=$listId")}&format=json")
-                    }.getOrDefault("")
-                    val oembedObj = runCatching { jsonParser.parseToJsonElement(oembedJson).objOrNull() }.getOrNull()
-
-                    val title = decodeHtmlEntities(oembedObj?.get("title")?.strOrNull().orEmpty())
-                        .ifBlank { "Imported YouTube Playlist" }
-                    val thumb = oembedObj?.get("thumbnail_url")?.strOrNull().orEmpty()
-
-                    val tracks = deduplicatePlaylistTracks(
-                        runCatching { searchJioSaavnCatalog(title) }.getOrDefault(emptyList())
-                    )
-                    val finalArtwork = thumb.ifBlank {
-                        tracks.firstOrNull()?.artworkUrl
-                            ?: "https://c.saavncdn.com/editorial/Top50India_20231012110000_500x500.jpg"
-                    }
-
-                    PlaylistItem(
-                        id = "imported_ytm_$listId",
-                        title = title,
-                        subtitle = "Imported Playlist • ${tracks.size.coerceAtLeast(1)} songs",
-                        artworkUrl = finalArtwork,
-                        category = "Imported",
-                        sourcePlatform = "YouTube Music",
-                        remotePlaylistId = listId,
-                        searchFallbackQuery = title,
-                        trackCount = tracks.size.coerceAtLeast(20),
-                        preloadedTracks = tracks
-                    )
+                    fetchYouTubePlaylistById(listId)
                 }
 
-                // 3. JioSaavn Playlist Link (jiosaavn.com/featured/.../{token} or jiosaavn.com/s/playlist/...)
+                // 4. Deezer Playlist Link (deezer.com/playlist/{id} or deezer.com/en/playlist/{id})
+                lowerUrl.contains("deezer.com") -> {
+                    val playlistId = Regex("/playlist/(\\d+)").find(resolvedUrl)?.groupValues?.getOrNull(1)
+                        ?: throw IllegalArgumentException("Could not find a Deezer playlist ID in this link")
+
+                    fetchDeezerPlaylistById(playlistId)
+                }
+
+                // 5. JioSaavn Playlist Link (jiosaavn.com/featured/.../{token} or jiosaavn.com/s/playlist/...)
                 lowerUrl.contains("jiosaavn.com") || lowerUrl.contains("saavn.com") -> {
                     val cleanPath = resolvedUrl.substringBefore("?").trimEnd('/')
                     val token = cleanPath.substringAfterLast("/")
                     val pathSegments = cleanPath.split("/").filter { it.isNotBlank() }
                     val slugSegment = if (pathSegments.size >= 2) pathSegments[pathSegments.size - 2] else token
                     val slugTitle = slugSegment.replace("-", " ").replace("_", " ").trim()
+                        .split(" ")
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
 
-                    val webApiUrl = "https://www.jiosaavn.com/api.php?__call=webapi.get&token=$token&type=playlist&p=1&n=40&_format=json&_marker=0&api_version=4&ctx=web6dot0"
-                    val webApiRoot = runCatching {
-                        jsonParser.parseToJsonElement(httpGet(webApiUrl)).objOrNull()
-                    }.getOrNull()
-
-                    val directSongs = webApiRoot?.get("list")?.arrOrNull()
-                        ?.mapNotNull { parseJioSaavnSongObject(it.objOrNull(), "Imported") }
-                        .orEmpty()
-
-                    val directTitle = decodeHtmlEntities(
-                        webApiRoot?.get("title")?.strOrNull().orEmpty()
-                    ).ifBlank {
-                        slugTitle.split(" ").joinToString(" ") { word ->
-                            word.replaceFirstChar { it.uppercase() }
-                        }.ifBlank { "Imported JioSaavn Playlist" }
-                    }
-
-                    val directImage = webApiRoot?.get("image")?.strOrNull()
-                        ?.replace("150x150", "500x500")
-                        ?.replace("http://", "https://")
-                        .orEmpty()
-
-                    val finalTracks = if (directSongs.isNotEmpty()) {
-                        deduplicatePlaylistTracks(directSongs)
-                    } else {
-                        val searchedPl = runCatching {
-                            searchJioSaavnPlaylists(directTitle, "Imported", "JioSaavn").firstOrNull()
-                        }.getOrNull()
-                        val fromPl = if (searchedPl != null && searchedPl.remotePlaylistId.isNotBlank()) {
-                            runCatching { fetchJioSaavnPlaylistDetails(searchedPl.remotePlaylistId, "Imported") }
-                                .getOrDefault(emptyList())
-                        } else {
-                            emptyList()
-                        }
-                        deduplicatePlaylistTracks(
-                            fromPl.ifEmpty {
-                                runCatching { searchJioSaavnCatalog(directTitle) }.getOrDefault(emptyList())
-                            }
-                        )
-                    }
-
-                    val finalArt = directImage.ifBlank {
-                        finalTracks.firstOrNull()?.artworkUrl
-                            ?: "https://c.saavncdn.com/editorial/Top50India_20231012110000_500x500.jpg"
-                    }
-
-                    PlaylistItem(
-                        id = "imported_saavn_$token",
-                        title = directTitle,
-                        subtitle = "Imported Playlist • ${finalTracks.size.coerceAtLeast(1)} songs",
-                        artworkUrl = finalArt,
-                        category = "Imported",
-                        sourcePlatform = "JioSaavn",
-                        remotePlaylistId = token,
-                        searchFallbackQuery = directTitle,
-                        trackCount = finalTracks.size.coerceAtLeast(20),
-                        preloadedTracks = finalTracks
-                    )
+                    fetchJioSaavnPlaylistByTokenOrId(tokenOrId = token, fallbackTitle = slugTitle)
                 }
 
-                // 4. Generic Playlist URL or Playlist Name
+                // 6. Generic Playlist URL or Playlist Name
                 else -> {
                     val query = resolvedUrl
                         .removePrefix("https://")
@@ -2723,7 +3424,10 @@ class MusicRepository(
             }
 
             if (importedPlaylist.preloadedTracks.isNotEmpty()) {
+                invalidatePlaylistCaches(importedPlaylist.id)
                 playlistTracksCache[importedPlaylist.id] = importedPlaylist.preloadedTracks
+                playlistFullSnapshotCache[importedPlaylist.id] = importedPlaylist.preloadedTracks
+                importedPlaylist.preloadedTracks.forEach { songMetadataCache[it.id] = it }
             }
 
             val serializedTracks = runCatching {
@@ -2850,7 +3554,8 @@ class MusicRepository(
         OnboardingGenreOption("malayalam_kannada", "Malayalam & Kannada", "Mollywood & Sandalwood", "Malayalam Kannada Super Hits"),
         OnboardingGenreOption("sufi_soul", "Sufi & Soul", "Ghazal, Folk & Sufi", "Rahat Fateh Ali Khan Sufi Hits"),
         OnboardingGenreOption("ghazal_classical", "Ghazals & Classical", "Timeless Raags & Ghazals", "Jagjit Singh Ghazal Classical Fusion"),
-        OnboardingGenreOption("bhojpuri_haryanvi", "Haryanvi & Regional", "Desi Beats & Folk Pop", "Haryanvi Bhojpuri Trending Hits"),
+        OnboardingGenreOption("bhojpuri_hits", "Bhojpuri", "Desi Beats, Folk & Pop", "Bhojpuri Hits Pawan Singh Khesari Lal Yadav"),
+        OnboardingGenreOption("bhojpuri_haryanvi", "Haryanvi & Regional", "Desi Swagger & Folk Pop", "Haryanvi Trending Hits Sapna Choudhary"),
         OnboardingGenreOption("devotional_spiritual", "Devotional & Peace", "Bhajans, Mantras & Soul", "Hindi Devotional Bhajan Aarti"),
         // Global & Moods (12)
         OnboardingGenreOption("global_pop", "Global Pop", "Charting Pop Anthems", "Today Top Hits Pop Global"),
@@ -2868,10 +3573,14 @@ class MusicRepository(
     )
 
     fun getOnboardingArtists(): List<OnboardingArtistOption> = listOf(
-        // Indian & South Asian (20)
+        // Indian & South Asian (24)
         OnboardingArtistOption("Arijit Singh", "India • Bollywood"),
         OnboardingArtistOption("Diljit Dosanjh", "India • Punjabi"),
         OnboardingArtistOption("Karan Aujla", "India • Punjabi Pop"),
+        OnboardingArtistOption("Pawan Singh", "India • Bhojpuri"),
+        OnboardingArtistOption("Khesari Lal Yadav", "India • Bhojpuri"),
+        OnboardingArtistOption("Shilpi Raj", "India • Bhojpuri"),
+        OnboardingArtistOption("Neelkamal Singh", "India • Bhojpuri"),
         OnboardingArtistOption("Anirudh Ravichander", "India • Tamil / South"),
         OnboardingArtistOption("A.R. Rahman", "India • Classical & Pop"),
         OnboardingArtistOption("Shreya Ghoshal", "India • Playback"),
@@ -3572,10 +4281,7 @@ class MusicRepository(
                 runCatching { searchJioSaavnCatalog("Anirudh Ravichander AR Rahman Tamil Telugu Hits") }.getOrDefault(emptyList())
             }
 
-            // 2. Live Global Playlists from Deezer, JioSaavn & YouTube Music
-            val deezerChartPlaylistsDef = async {
-                runCatching { fetchDeezerChartPlaylists() }.getOrDefault(emptyList())
-            }
+            // 2. Live Global Playlists from JioSaavn
             val saavnTopPlaylistsDef = async {
                 runCatching {
                     searchJioSaavnPlaylists(
@@ -3600,33 +4306,6 @@ class MusicRepository(
                         query = "Pop Hip Hop Electronic Rock Lo-Fi",
                         category = "Genres",
                         sourcePlatform = "JioSaavn"
-                    )
-                }.getOrDefault(emptyList())
-            }
-            val ytmTopPlaylistsDef = async {
-                runCatching {
-                    searchInnerTubePlaylists(
-                        query = "Today's Top Hits Global Top 50 Viral",
-                        category = "Top Hits",
-                        sourcePlatform = "YouTube Music"
-                    )
-                }.getOrDefault(emptyList())
-            }
-            val ytmMoodPlaylistsDef = async {
-                runCatching {
-                    searchInnerTubePlaylists(
-                        query = "New Music Friday Workout Chill Focus",
-                        category = "New Releases",
-                        sourcePlatform = "YouTube Music"
-                    )
-                }.getOrDefault(emptyList())
-            }
-            val ytmGenrePlaylistsDef = async {
-                runCatching {
-                    searchInnerTubePlaylists(
-                        query = "Pop Rising RapCaviar Electronic Lo-Fi",
-                        category = "Genres",
-                        sourcePlatform = "Spotify & YT Music"
                     )
                 }.getOrDefault(emptyList())
             }
@@ -3656,15 +4335,6 @@ class MusicRepository(
                         query = "Tamil Hits Telugu Hits Malayalam Sufi",
                         category = "South & Sufi",
                         sourcePlatform = "JioSaavn India"
-                    )
-                }.getOrDefault(emptyList())
-            }
-            val ytmIndiaPlaylistsDef = async {
-                runCatching {
-                    searchInnerTubePlaylists(
-                        query = "Top 50 India Bollywood Hot Hits Punjabi Desi Hip Hop Tamil",
-                        category = "India Hits",
-                        sourcePlatform = "YouTube Music India"
                     )
                 }.getOrDefault(emptyList())
             }
@@ -4058,7 +4728,7 @@ class MusicRepository(
 
         // True platform-paginated endpoints
         val pageResult: PagedPlaylistTracksResult = when {
-            playlist.id.startsWith("deezer_pl_") && playlist.remotePlaylistId.isNotBlank() -> {
+            (playlist.id.startsWith("deezer_pl_") || playlist.id.startsWith("imported_deezer_")) && playlist.remotePlaylistId.isNotBlank() -> {
                 fetchDeezerPlaylistDetailsPage(
                     playlistId = playlist.remotePlaylistId,
                     category = playlist.category,
@@ -4066,7 +4736,7 @@ class MusicRepository(
                     pageSize = safeSize
                 )
             }
-            playlist.id.startsWith("saavn_pl_") && playlist.remotePlaylistId.isNotBlank() -> {
+            (playlist.id.startsWith("saavn_pl_") || playlist.id.startsWith("imported_saavn_")) && playlist.remotePlaylistId.isNotBlank() -> {
                 fetchJioSaavnPlaylistDetailsPage(
                     cacheOwnerId = playlist.id,
                     playlistId = playlist.remotePlaylistId,
@@ -4074,6 +4744,57 @@ class MusicRepository(
                     page = safePage,
                     pageSize = safeSize
                 )
+            }
+            (playlist.id.startsWith("ytm_pl_") || playlist.id.startsWith("imported_ytm_")) && playlist.remotePlaylistId.isNotBlank() -> {
+                val ytmPlaylist = runCatching {
+                    fetchYouTubePlaylistById(playlist.remotePlaylistId, playlist.searchFallbackQuery.ifBlank { playlist.title })
+                }.getOrNull()
+                val tracks = ytmPlaylist?.preloadedTracks.orEmpty()
+                if (tracks.isNotEmpty()) {
+                    tracks.forEach { songMetadataCache[it.id] = it }
+                    playlistFullSnapshotCache[playlist.id] = tracks
+                    playlistTracksCache[playlist.id] = tracks
+                    val fromIndex = (safePage - 1) * safeSize
+                    val toIndex = (fromIndex + safeSize).coerceAtMost(tracks.size)
+                    val slice = if (fromIndex < tracks.size) tracks.subList(fromIndex, toIndex).toList() else emptyList()
+                    val hasMore = toIndex < tracks.size
+                    PagedPlaylistTracksResult(
+                        tracks = slice,
+                        nextPage = if (hasMore) safePage + 1 else null,
+                        hasMore = hasMore,
+                        totalCount = tracks.size
+                    )
+                } else {
+                    PagedPlaylistTracksResult(emptyList(), null, false, 0)
+                }
+            }
+            playlist.id.startsWith("imported_amazon_") && playlist.remotePlaylistId.isNotBlank() -> {
+                val targetUrl = if (playlist.remotePlaylistId.startsWith("http", ignoreCase = true)) {
+                    playlist.remotePlaylistId
+                } else {
+                    "https://music.amazon.com/playlists/${playlist.remotePlaylistId}"
+                }
+                val amzPlaylist = runCatching {
+                    fetchAmazonMusicPlaylist(targetUrl, playlist.searchFallbackQuery.ifBlank { playlist.title })
+                }.getOrNull()
+                val tracks = amzPlaylist?.preloadedTracks.orEmpty()
+                if (tracks.isNotEmpty()) {
+                    tracks.forEach { songMetadataCache[it.id] = it }
+                    playlistFullSnapshotCache[playlist.id] = tracks
+                    playlistTracksCache[playlist.id] = tracks
+                    val fromIndex = (safePage - 1) * safeSize
+                    val toIndex = (fromIndex + safeSize).coerceAtMost(tracks.size)
+                    val slice = if (fromIndex < tracks.size) tracks.subList(fromIndex, toIndex).toList() else emptyList()
+                    val hasMore = toIndex < tracks.size
+                    PagedPlaylistTracksResult(
+                        tracks = slice,
+                        nextPage = if (hasMore) safePage + 1 else null,
+                        hasMore = hasMore,
+                        totalCount = tracks.size
+                    )
+                } else {
+                    PagedPlaylistTracksResult(emptyList(), null, false, 0)
+                }
             }
             else -> {
                 val query = playlist.searchFallbackQuery.ifBlank { playlist.title }
@@ -4168,13 +4889,32 @@ class MusicRepository(
         }
 
         val fetchedTracks: List<SongItem> = when {
-            playlist.id.startsWith("saavn_pl_") && playlist.remotePlaylistId.isNotBlank() -> {
-                runCatching { fetchJioSaavnPlaylistDetails(playlist.remotePlaylistId, playlist.category) }
-                    .getOrDefault(emptyList())
+            (playlist.id.startsWith("saavn_pl_") || playlist.id.startsWith("imported_saavn_")) && playlist.remotePlaylistId.isNotBlank() -> {
+                runCatching {
+                    val direct = fetchJioSaavnPlaylistDetails(playlist.remotePlaylistId, playlist.category)
+                    direct.ifEmpty {
+                        fetchJioSaavnPlaylistByTokenOrId(playlist.remotePlaylistId, playlist.searchFallbackQuery.ifBlank { playlist.title }).preloadedTracks
+                    }
+                }.getOrDefault(emptyList())
             }
-            playlist.id.startsWith("deezer_pl_") && playlist.remotePlaylistId.isNotBlank() -> {
+            (playlist.id.startsWith("deezer_pl_") || playlist.id.startsWith("imported_deezer_")) && playlist.remotePlaylistId.isNotBlank() -> {
                 runCatching { fetchDeezerPlaylistDetails(playlist.remotePlaylistId, playlist.category) }
                     .getOrDefault(emptyList())
+            }
+            (playlist.id.startsWith("ytm_pl_") || playlist.id.startsWith("imported_ytm_")) && playlist.remotePlaylistId.isNotBlank() -> {
+                runCatching {
+                    fetchYouTubePlaylistById(playlist.remotePlaylistId, playlist.searchFallbackQuery.ifBlank { playlist.title }).preloadedTracks
+                }.getOrDefault(emptyList())
+            }
+            playlist.id.startsWith("imported_amazon_") && playlist.remotePlaylistId.isNotBlank() -> {
+                val targetUrl = if (playlist.remotePlaylistId.startsWith("http", ignoreCase = true)) {
+                    playlist.remotePlaylistId
+                } else {
+                    "https://music.amazon.com/playlists/${playlist.remotePlaylistId}"
+                }
+                runCatching {
+                    fetchAmazonMusicPlaylist(targetUrl, playlist.searchFallbackQuery.ifBlank { playlist.title }).preloadedTracks
+                }.getOrDefault(emptyList())
             }
             else -> emptyList()
         }
@@ -6005,7 +6745,8 @@ class MusicRepository(
                 !videoId.startsWith("itunes_") &&
                 !videoId.startsWith("saavn_") &&
                 !videoId.startsWith("deezer_") &&
-                !videoId.startsWith("spotify_")
+                !videoId.startsWith("spotify_") &&
+                !videoId.startsWith("amazon_")
 
             // 3. CRITICAL: If videoId is ALREADY a direct YouTube videoId (e.g. "Katana" by "Panjeta" from YouTube search),
             // race all InnerTube clients in parallel FIRST (~250-600ms) so we play the exact track immediately.
@@ -6023,7 +6764,11 @@ class MusicRepository(
             val targetDurationMs = cachedSong?.durationMs ?: 0L
 
             val cleanArtistForQuery = effectiveArtist
-                .takeIf { !it.equals("Unknown Artist", ignoreCase = true) && !it.equals("Spotify Artist", ignoreCase = true) }
+                .takeIf {
+                    !it.equals("Unknown Artist", ignoreCase = true) &&
+                        !it.equals("Spotify Artist", ignoreCase = true) &&
+                        !it.equals("Amazon Music", ignoreCase = true)
+                }
                 ?.replace(",", " ")
                 ?.replace("&", " ")
                 ?.replace(Regex("\\s+"), " ")
@@ -6150,7 +6895,8 @@ class MusicRepository(
             !song.id.startsWith("itunes_") &&
             !song.id.startsWith("saavn_") &&
             !song.id.startsWith("deezer_") &&
-            !song.id.startsWith("spotify_")
+            !song.id.startsWith("spotify_") &&
+            !song.id.startsWith("amazon_")
 
         // 1. If this is a YouTube song, first race alternate InnerTube clients / Piped for the EXACT same videoId
         if (isDirectYouTubeId) {
@@ -6934,10 +7680,6 @@ class MusicRepository(
 
         fun isIndicConsonant(offset: Int): Boolean {
             return offset in 0x15..0x39 || offset in 0x58..0x5F || offset == 0x79 || offset == 0x7A || offset == 0x7B || offset == 0x7E
-        }
-
-        fun isIndicMatraOrVirama(offset: Int): Boolean {
-            return offset in 0x3E..0x4D || offset in 0x62..0x63 || offset == 0x3C || offset == 0x70 || offset == 0x71
         }
 
         fun consonantSound(offset: Int, nukta: Boolean): String = when (offset) {

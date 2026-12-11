@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -59,6 +60,28 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
+
+        if (savedInstanceState == null) {
+            dispatchIncomingShareIntent(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatchIncomingShareIntent(intent)
+    }
+
+    private fun dispatchIncomingShareIntent(incomingIntent: Intent?) {
+        if (incomingIntent?.action != Intent.ACTION_SEND) return
+        val sharedText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)
+            ?: incomingIntent.getStringExtra(Intent.EXTRA_SUBJECT)
+            ?: return
+        if (sharedText.isNotBlank()) {
+            playerViewModel.handleIncomingSharedText(sharedText)
+            incomingIntent.removeExtra(Intent.EXTRA_TEXT)
+            incomingIntent.removeExtra(Intent.EXTRA_SUBJECT)
         }
     }
 

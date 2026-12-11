@@ -47,7 +47,6 @@ import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalMotionConfig
 import com.example.ui.theme.MotionTokens
-import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.tactileSquashPress
 

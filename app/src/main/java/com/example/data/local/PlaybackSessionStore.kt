@@ -6,7 +6,6 @@ import com.example.data.model.AudioQualitySettings
 import com.example.data.model.EqualizerState
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.SongItem
-import com.example.data.model.StudioThemePreset
 import com.example.data.model.defaultEqBands
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -44,6 +43,9 @@ object PlaybackSessionStore {
 
     private const val QUALITY_PREFS = "echoic_audio_quality_prefs"
     private const val KEY_QUALITY_SETTINGS_JSON = "persisted_audio_quality_json"
+
+    private const val PINNED_PREFS = "echoic_pinned_playlists_prefs"
+    private const val KEY_PINNED_IDS_JSON = "persisted_pinned_playlist_ids_json"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -182,5 +184,27 @@ object PlaybackSessionStore {
         return runCatching {
             json.decodeFromString<AudioQualitySettings>(raw)
         }.getOrDefault(AudioQualitySettings())
+    }
+
+    fun savePinnedPlaylistIds(context: Context, pinnedIds: List<String>) {
+        val capped = pinnedIds.distinct().take(3)
+        runCatching {
+            val encoded = json.encodeToString(capped)
+            context.applicationContext
+                .getSharedPreferences(PINNED_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_PINNED_IDS_JSON, encoded)
+                .apply()
+        }
+    }
+
+    fun loadPinnedPlaylistIds(context: Context): List<String> {
+        val raw = context.applicationContext
+            .getSharedPreferences(PINNED_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_PINNED_IDS_JSON, null)
+            ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<String>>(raw)
+        }.getOrDefault(emptyList()).distinct().take(3)
     }
 }

@@ -2,12 +2,10 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.ComponentName
-import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -32,11 +30,13 @@ import com.example.data.model.LyricsData
 import com.example.data.model.MoodCategoryItem
 import com.example.data.model.OnboardingArtistOption
 import com.example.data.model.OnboardingGenreOption
+import com.example.data.model.PendingSharedMedia
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.PlaylistItem
 import com.example.data.model.RelatedArtistItem
 import com.example.data.model.SearchArtistItem
 import com.example.data.model.SearchFilterType
+import com.example.data.model.SharedLinkKind
 import com.example.data.model.SleepTimerState
 import com.example.data.model.SongItem
 import com.example.data.model.StreamingQualityMode
@@ -63,6 +63,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
@@ -309,11 +310,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     val favoriteSongs: StateFlow<List<SongItem>> =
         (repository.favoriteSongsFlow ?: MutableStateFlow(emptyList()))
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val offlineSongs: StateFlow<List<SongItem>> =
-        (repository.offlineSongsFlow ?: MutableStateFlow(emptyList()))
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        combine(
+            repository.offlineSongsFlow ?: MutableStateFlow(emptyList()),
+            repository.favoriteSongsFlow ?: MutableStateFlow(emptyList())
+        ) { offline, favs ->
+            val favIds = favs.map { it.id }.toSet()
+            offline.map { song ->
+                val isFav = song.id in favIds
+                if (song.isFavorite == isFav) song else song.copy(isFavorite = isFav)
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _downloadingSongIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadingSongIds: StateFlow<Set<String>> = _downloadingSongIds.asStateFlow()
@@ -326,8 +335,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val recentlyPlayedSongs: StateFlow<List<SongItem>> =
-        (repository.recentlyPlayedSongsFlow ?: MutableStateFlow(emptyList()))
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        combine(
+            repository.recentlyPlayedSongsFlow ?: MutableStateFlow(emptyList()),
+            repository.favoriteSongsFlow ?: MutableStateFlow(emptyList()),
+            repository.offlineSongsFlow ?: MutableStateFlow(emptyList())
+        ) { recent, favs, offline ->
+            val favIds = favs.map { it.id }.toSet()
+            val offlinePathById = offline.associate { it.id to it.localFilePath }
+            recent.map { song ->
+                val isFav = song.id in favIds
+                val localPath = offlinePathById[song.id]
+                val isDown = !localPath.isNullOrBlank()
+                if (song.isFavorite == isFav && song.isDownloaded == isDown &&
+                    song.localFilePath == (localPath ?: "")
+                ) {
+                    song
+                } else {
+                    song.copy(
+                        isFavorite = isFav,
+                        isDownloaded = isDown,
+                        localFilePath = localPath ?: ""
+                    )
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val importedPlaylists: StateFlow<List<PlaylistItem>> =
         (repository.importedPlaylistsFlow ?: MutableStateFlow(emptyList()))
@@ -338,6 +369,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isSyncingPlaylist = MutableStateFlow(false)
     val isSyncingPlaylist: StateFlow<Boolean> = _isSyncingPlaylist.asStateFlow()
+
+    private val _syncingPlaylistIds = MutableStateFlow<Set<String>>(emptySet())
+    val syncingPlaylistIds: StateFlow<Set<String>> = _syncingPlaylistIds.asStateFlow()
+
+    private val _pendingSharedMedia = MutableStateFlow<PendingSharedMedia?>(null)
+    val pendingSharedMedia: StateFlow<PendingSharedMedia?> = _pendingSharedMedia.asStateFlow()
+
+    private val _pinnedPlaylistIds = MutableStateFlow(
+        PlaybackSessionStore.loadPinnedPlaylistIds(application)
+    )
+    val pinnedPlaylistIds: StateFlow<List<String>> = _pinnedPlaylistIds.asStateFlow()
+
+    private var lastHandledSharedText: String? = null
+    private var lastHandledSharedTimeMs: Long = 0L
 
     private var sleepTimerJob: Job? = null
     private var tickerJob: Job? = null
@@ -547,48 +592,53 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun applyFavoriteStateToUi(songId: String, isNowFav: Boolean) {
-        if (_currentTrack.value?.id == songId) {
-            _currentTrack.value = _currentTrack.value?.copy(isFavorite = isNowFav)
-        }
-        _queue.value = _queue.value.map {
-            if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-        }
-        _searchResults.value = _searchResults.value.map {
-            if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-        }
-        _lastSearchResults.value = _lastSearchResults.value.map {
-            if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-        }
-        _homeFeedSongs.value = _homeFeedSongs.value.map {
-            if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-        }
-        _personalizedForYouSongs.value = _personalizedForYouSongs.value.map {
-            if (it.id == songId) it.copy(isFavorite = isNowFav) else it
+    private fun updateAllSongListsInUi(transform: (SongItem) -> SongItem) {
+        _currentTrack.value = _currentTrack.value?.let(transform)
+        _queue.value = _queue.value.map(transform)
+        _searchResults.value = _searchResults.value.map(transform)
+        _lastSearchResults.value = _lastSearchResults.value.map(transform)
+        _homeFeedSongs.value = _homeFeedSongs.value.map(transform)
+        _personalizedForYouSongs.value = _personalizedForYouSongs.value.map(transform)
+        _homeDiscoveryData.value = _homeDiscoveryData.value.let { data ->
+            data.copy(
+                globalChartSongs = data.globalChartSongs.map(transform),
+                indianChartSongs = data.indianChartSongs.map(transform)
+            )
         }
         _timeOfDayShelf.value = _timeOfDayShelf.value?.let { shelf ->
-            shelf.copy(
-                songs = shelf.songs.map {
-                    if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-                }
-            )
+            shelf.copy(songs = shelf.songs.map(transform))
         }
-        _selectedPlaylistTracks.value = _selectedPlaylistTracks.value.map {
-            if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-        }
+        _selectedPlaylistTracks.value = _selectedPlaylistTracks.value.map(transform)
         _selectedArtistProfile.value = _selectedArtistProfile.value?.let { artist ->
-            artist.copy(
-                topSongs = artist.topSongs.map {
-                    if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-                }
-            )
+            artist.copy(topSongs = artist.topSongs.map(transform))
         }
         _selectedAlbumDetail.value = _selectedAlbumDetail.value?.let { album ->
-            album.copy(
-                tracks = album.tracks.map {
-                    if (it.id == songId) it.copy(isFavorite = isNowFav) else it
-                }
-            )
+            album.copy(tracks = album.tracks.map(transform))
+        }
+    }
+
+    private fun applyFavoriteStateToUi(songId: String, isNowFav: Boolean) {
+        updateAllSongListsInUi { song ->
+            if (song.id == songId && song.isFavorite != isNowFav) song.copy(isFavorite = isNowFav) else song
+        }
+    }
+
+    private fun syncFavoriteIdsAcrossUi(favIds: Set<String>) {
+        updateAllSongListsInUi { song ->
+            val isFav = song.id in favIds
+            if (song.isFavorite == isFav) song else song.copy(isFavorite = isFav)
+        }
+    }
+
+    private fun syncOfflineStatesAcrossUi(offlinePathById: Map<String, String>) {
+        updateAllSongListsInUi { song ->
+            val localPath = offlinePathById[song.id].orEmpty()
+            val isDown = localPath.isNotBlank()
+            if (song.isDownloaded == isDown && song.localFilePath == localPath) {
+                song
+            } else {
+                song.copy(isDownloaded = isDown, localFilePath = localPath)
+            }
         }
     }
 
@@ -828,7 +878,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun closeArtistHub() {
+    fun closeArtistHub(clearBackStack: Boolean = false) {
+        if (clearBackStack) {
+            artistHistoryStack.clear()
+            _selectedArtistProfile.value = null
+            return
+        }
         val previousArtist = artistHistoryStack.removeLastOrNull()
         if (!previousArtist.isNullOrBlank()) {
             openArtistHub(previousArtist, pushCurrentToBackStack = false)
@@ -1225,12 +1280,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         viewModelScope.launch {
-            favoriteSongs.collectLatest {
+            favoriteSongs.collectLatest { favs ->
+                syncFavoriteIdsAcrossUi(favs.map { it.id }.toSet())
                 recomputeListeningStatsAndSmartMixes()
             }
         }
         viewModelScope.launch {
-            offlineSongs.collectLatest {
+            offlineSongs.collectLatest { offline ->
+                syncOfflineStatesAcrossUi(offline.associate { it.id to it.localFilePath })
                 recomputeListeningStatsAndSmartMixes()
             }
         }
@@ -1494,9 +1551,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (_selectedPlaylist.value?.id == playlistId) {
                 _selectedPlaylist.value = null
             }
+            if (_pinnedPlaylistIds.value.contains(playlistId)) {
+                val updatedPins = _pinnedPlaylistIds.value.filterNot { it == playlistId }
+                _pinnedPlaylistIds.value = updatedPins
+                PlaybackSessionStore.savePinnedPlaylistIds(getApplication(), updatedPins)
+            }
             repository.deleteImportedPlaylist(playlistId)
             showStatusMessage("Removed from Your Playlists")
         }
+    }
+
+    /**
+     * Pins or unpins a playlist / Smart Mix to the Library top 2x2 quick-access showcase grid (max 3).
+     */
+    fun togglePinPlaylist(playlist: PlaylistItem) {
+        val current = _pinnedPlaylistIds.value
+        val updated = if (current.contains(playlist.id)) {
+            showStatusMessage("Unpinned \"${playlist.title}\"")
+            current.filterNot { it == playlist.id }
+        } else {
+            val next = (listOf(playlist.id) + current).distinct().take(3)
+            showStatusMessage("Pinned \"${playlist.title}\" to Quick Grid")
+            next
+        }
+        _pinnedPlaylistIds.value = updated
+        PlaybackSessionStore.savePinnedPlaylistIds(getApplication(), updated)
     }
 
     /**
@@ -1504,16 +1583,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun toggleFavoritePlaylist(playlist: PlaylistItem) {
         viewModelScope.launch {
-            val isAlreadySaved = importedPlaylists.value.any {
+            val matchingSaved = importedPlaylists.value.firstOrNull {
                 it.id == playlist.id ||
-                    (it.remotePlaylistId.isNotBlank() && it.remotePlaylistId == playlist.remotePlaylistId)
+                    (it.remotePlaylistId.isNotBlank() &&
+                        it.remotePlaylistId == playlist.remotePlaylistId &&
+                        it.sourcePlatform.equals(playlist.sourcePlatform, ignoreCase = true))
             }
-            if (isAlreadySaved) {
-                val matchingId = importedPlaylists.value.firstOrNull {
-                    it.id == playlist.id ||
-                        (it.remotePlaylistId.isNotBlank() && it.remotePlaylistId == playlist.remotePlaylistId)
-                }?.id ?: playlist.id
-                repository.deleteImportedPlaylist(matchingId)
+            if (matchingSaved != null) {
+                repository.deleteImportedPlaylist(matchingSaved.id)
                 showStatusMessage("Removed \"${playlist.title}\" from Your Playlists")
             } else {
                 val loadedTracks = if (_selectedPlaylist.value?.id == playlist.id) {
@@ -1630,22 +1707,102 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun syncSelectedPlaylist() {
         val currentPl = _selectedPlaylist.value ?: return
-        if (_isSyncingPlaylist.value) return
+        syncPlaylist(currentPl)
+    }
+
+    /**
+     * Re-fetches and syncs any remote playlist from Library or Playlist Detail anytime.
+     */
+    fun syncPlaylist(playlist: PlaylistItem) {
+        if (playlist.id.startsWith("custom_")) {
+            showStatusMessage("Custom playlists are managed locally")
+            return
+        }
+        if (_syncingPlaylistIds.value.contains(playlist.id)) return
         viewModelScope.launch {
-            _isSyncingPlaylist.value = true
-            val result = repository.syncPlaylistFromRemote(currentPl)
-            _isSyncingPlaylist.value = false
+            _syncingPlaylistIds.value = _syncingPlaylistIds.value + playlist.id
+            if (_selectedPlaylist.value?.id == playlist.id) {
+                _isSyncingPlaylist.value = true
+            }
+            val result = repository.syncPlaylistFromRemote(playlist)
+            _syncingPlaylistIds.value = _syncingPlaylistIds.value - playlist.id
+            if (_selectedPlaylist.value?.id == playlist.id) {
+                _isSyncingPlaylist.value = false
+            }
             result.onSuccess { refreshed ->
-                _selectedPlaylist.value = refreshed
-                val favIds = favoriteSongs.value.map { it.id }.toSet()
-                _selectedPlaylistTracks.value = refreshed.preloadedTracks.map {
-                    it.copy(isFavorite = favIds.contains(it.id))
+                if (_selectedPlaylist.value?.id == playlist.id) {
+                    _selectedPlaylist.value = refreshed
+                    val favIds = favoriteSongs.value.map { it.id }.toSet()
+                    _selectedPlaylistTracks.value = refreshed.preloadedTracks.map {
+                        it.copy(isFavorite = favIds.contains(it.id))
+                    }
+                    _hasMorePlaylistTracks.value = false
+                    currentPlaylistNextPage = null
                 }
-                _hasMorePlaylistTracks.value = false
-                currentPlaylistNextPage = null
                 showStatusMessage("Synced ${refreshed.preloadedTracks.size} tracks from ${refreshed.sourcePlatform}")
-            }.onFailure {
-                showStatusMessage("Could not sync playlist right now")
+            }.onFailure { err ->
+                showStatusMessage(err.message ?: "Could not sync playlist right now")
+            }
+        }
+    }
+
+    /**
+     * Captures shared text/links sent to Echoic via Android Share Sheet (ACTION_SEND).
+     */
+    fun handleIncomingSharedText(rawText: String) {
+        val cleaned = rawText.trim()
+        if (cleaned.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (cleaned == lastHandledSharedText && (now - lastHandledSharedTimeMs) < 1500L) {
+            return
+        }
+        lastHandledSharedText = cleaned
+        lastHandledSharedTimeMs = now
+
+        val classified = repository.classifySharedInput(cleaned)
+        if (classified != null) {
+            _pendingSharedMedia.value = classified
+        } else {
+            showStatusMessage("No supported music link found in shared text")
+        }
+    }
+
+    fun dismissPendingSharedMedia() {
+        if (_pendingSharedMedia.value?.isProcessing == true) return
+        _pendingSharedMedia.value = null
+    }
+
+    fun confirmPendingSharedMedia() {
+        val pending = _pendingSharedMedia.value ?: return
+        if (pending.isProcessing) return
+        _pendingSharedMedia.value = pending.copy(isProcessing = true)
+
+        viewModelScope.launch {
+            when (pending.kind) {
+                SharedLinkKind.PLAYLIST -> {
+                    val result = repository.importPlaylistFromUrl(pending.rawText)
+                    result.onSuccess { imported ->
+                        _pendingSharedMedia.value = null
+                        selectBottomTab(BottomNavTab.LIBRARY)
+                        openPlaylist(imported)
+                        showStatusMessage("Added \"${imported.title}\"")
+                    }.onFailure { err ->
+                        _pendingSharedMedia.value = null
+                        showStatusMessage(err.message ?: "Could not import shared playlist")
+                    }
+                }
+                SharedLinkKind.TRACK -> {
+                    val result = repository.resolveTrackFromSharedUrl(pending.rawText)
+                    result.onSuccess { song ->
+                        _pendingSharedMedia.value = null
+                        playSong(song, listOf(song))
+                        setPlayerExpanded(true)
+                        showStatusMessage("Playing \"${song.title}\"")
+                    }.onFailure { err ->
+                        _pendingSharedMedia.value = null
+                        showStatusMessage(err.message ?: "Could not open shared song")
+                    }
+                }
             }
         }
     }
@@ -1728,40 +1885,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun applyDownloadedStateToUi(songId: String, isNowDownloaded: Boolean, localPath: String) {
-        if (_currentTrack.value?.id == songId) {
-            _currentTrack.value = _currentTrack.value?.copy(
-                isDownloaded = isNowDownloaded,
-                localFilePath = localPath
-            )
-        }
-        _queue.value = _queue.value.map {
-            if (it.id == songId) it.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else it
-        }
-        _searchResults.value = _searchResults.value.map {
-            if (it.id == songId) it.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else it
-        }
-        _lastSearchResults.value = _lastSearchResults.value.map {
-            if (it.id == songId) it.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else it
-        }
-        _homeFeedSongs.value = _homeFeedSongs.value.map {
-            if (it.id == songId) it.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else it
-        }
-        _selectedPlaylistTracks.value = _selectedPlaylistTracks.value.map {
-            if (it.id == songId) it.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else it
-        }
-        _selectedArtistProfile.value = _selectedArtistProfile.value?.let { artist ->
-            artist.copy(
-                topSongs = artist.topSongs.map {
-                    if (it.id == songId) it.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else it
-                }
-            )
-        }
-        _selectedAlbumDetail.value = _selectedAlbumDetail.value?.let { album ->
-            album.copy(
-                tracks = album.tracks.map {
-                    if (it.id == songId) it.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else it
-                }
-            )
+        updateAllSongListsInUi { song ->
+            if (song.id == songId) song.copy(isDownloaded = isNowDownloaded, localFilePath = localPath) else song
         }
     }
 
@@ -1974,6 +2099,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 ?: existingServiceSong.durationMs.coerceAtLeast(30_000L)
             _progressMs.value = controller.currentPosition.coerceAtLeast(0L)
             fetchLyricsForTrack(existingServiceSong)
+            return
+        }
+
+        // If a track started playing from the UI before MediaController finished connecting, start it now
+        val pendingTrack = _currentTrack.value
+        if (controller.mediaItemCount == 0 &&
+            _isPlaying.value &&
+            pendingTrack != null &&
+            !_isResolvingStream.value &&
+            (repository.isFullLengthStreamUrl(pendingTrack.streamUrl) || pendingTrack.localFilePath.isNotBlank())
+        ) {
+            val playableTrack = if (pendingTrack.streamUrl.isNotBlank()) {
+                pendingTrack
+            } else {
+                pendingTrack.copy(streamUrl = pendingTrack.localFilePath)
+            }
+            controller.setMediaItem(buildMediaItem(playableTrack), _progressMs.value.coerceAtLeast(0L))
+            controller.prepare()
+            controller.play()
             return
         }
 
@@ -3066,10 +3210,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setEqualizerEnabled(enabled: Boolean) {
-        _equalizerState.value = _equalizerState.value.copy(isEnabled = enabled)
-        if (enabled) {
-            _equalizerState.value.bands.forEach { band ->
+    private fun applyEqualizerStateToService(state: EqualizerState) {
+        if (state.isEnabled) {
+            state.bands.forEach { band ->
                 sendServiceCustomCommand(
                     PlaybackService.CMD_SET_EQ_BAND,
                     Bundle().apply {
@@ -3080,7 +3223,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             sendServiceCustomCommand(
                 PlaybackService.CMD_SET_BASS_BOOST,
-                Bundle().apply { putInt(PlaybackService.ARG_BASS_STRENGTH, _equalizerState.value.bassBoostStrength) }
+                Bundle().apply { putInt(PlaybackService.ARG_BASS_STRENGTH, state.bassBoostStrength) }
             )
             sendServiceCustomCommand(
                 PlaybackService.CMD_SET_EQ_ENABLED,
@@ -3094,10 +3237,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 Bundle().apply { putBoolean(PlaybackService.ARG_EQ_ENABLED, false) }
             )
         }
+    }
+
+    private fun clearKaraokeModeIfActive() {
+        if (_isKaraokeModeEnabled.value) {
+            _isKaraokeModeEnabled.value = false
+            preKaraokeEqSnapshot = null
+        }
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        clearKaraokeModeIfActive()
+        val updated = _equalizerState.value.copy(isEnabled = enabled)
+        _equalizerState.value = updated
+        applyEqualizerStateToService(updated)
         persistAudioConsoleSettings()
     }
 
     fun setEqualizerBandLevel(bandIndex: Short, levelMb: Short) {
+        clearKaraokeModeIfActive()
         val clamped = levelMb.coerceIn(-1500, 1500)
         val updatedBands = _equalizerState.value.bands.map { band ->
             if (band.index == bandIndex) band.copy(currentLevelMb = clamped) else band
@@ -3117,6 +3275,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setBassBoostStrength(strength: Int) {
+        clearKaraokeModeIfActive()
         val clamped = strength.coerceIn(0, 1000)
         _equalizerState.value = _equalizerState.value.copy(bassBoostStrength = clamped)
         sendServiceCustomCommand(
@@ -3127,6 +3286,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun applyEqualizerPreset(presetName: String) {
+        clearKaraokeModeIfActive()
         val presetLevels: List<Short> = when (presetName) {
             "Flat" -> listOf(0, 0, 0, 0, 0)
             "Bass Boost", "Bass Heavy" -> listOf(950, 680, 100, 150, 250)
@@ -3191,20 +3351,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val karaokeBands = _equalizerState.value.bands.mapIndexed { idx, band ->
                 band.copy(currentLevelMb = karaokeLevels.getOrElse(idx) { 0 })
             }
-            _equalizerState.value = _equalizerState.value.copy(
+            val karaokeState = _equalizerState.value.copy(
                 isEnabled = true,
                 bands = karaokeBands,
                 bassBoostStrength = 250,
                 activePreset = "Karaoke Vocal Duck"
             )
-            setEqualizerEnabled(true)
+            _equalizerState.value = karaokeState
+            applyEqualizerStateToService(karaokeState)
             _isKaraokeModeEnabled.value = true
             showStatusMessage("Sing-Along Vocal Ducking On")
         } else {
-            val restored = preKaraokeEqSnapshot ?: EqualizerState()
+            val restored = preKaraokeEqSnapshot ?: PlaybackSessionStore.loadAudioSettings(getApplication())
             preKaraokeEqSnapshot = null
             _equalizerState.value = restored
-            setEqualizerEnabled(restored.isEnabled)
+            applyEqualizerStateToService(restored)
             _isKaraokeModeEnabled.value = false
             showStatusMessage("Restored ${restored.activePreset} EQ")
         }

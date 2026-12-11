@@ -2,7 +2,6 @@ package com.example.ui.theme
 
 import android.app.Activity
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -130,13 +129,4 @@ fun SomifyTheme(
             content = content
         )
     }
-}
-
-@Composable
-fun MyApplicationTheme(
-    darkTheme: Boolean = true,
-    dynamicColor: Boolean = false,
-    content: @Composable () -> Unit
-) {
-    SomifyTheme(content = content)
 }

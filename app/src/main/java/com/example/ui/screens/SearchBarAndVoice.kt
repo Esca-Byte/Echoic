@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.components.SoftTonalCircleIconButton
@@ -85,7 +86,9 @@ internal fun VoiceEnabledSearchBar(
             Text(
                 text = stringResource(R.string.search_placeholder),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MutedSlate
+                color = MutedSlate,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         },
         leadingIcon = {
@@ -151,7 +154,11 @@ internal fun VoiceEnabledSearchBar(
         },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onSubmitSearch(searchQuery) }),
+        keyboardActions = KeyboardActions(
+            onSearch = {
+                if (searchQuery.isNotBlank()) onSubmitSearch(searchQuery)
+            }
+        ),
         shape = RoundedCornerShape(50),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = CarbonSurface,

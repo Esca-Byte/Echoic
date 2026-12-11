@@ -1,8 +1,12 @@
 package com.example
 
 import com.example.data.model.SongItem
+import com.example.data.model.TrackSortOrder
 import com.example.data.repository.MusicRepository
 import com.example.ui.components.formatDurationTimestamp
+import com.example.ui.screens.filterOfflineDownloads
+import com.example.ui.screens.formatDownloadsDuration
+import com.example.ui.screens.formatDownloadsStorage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -178,5 +182,104 @@ class ExampleUnitTest {
         assertEquals("Hamza Malik, Zain Zohaib", parsed.tracks[0].artist)
         assertEquals("Khat", parsed.tracks[1].title)
         assertEquals("Navjot Ahuja", parsed.tracks[1].artist)
+    }
+
+    @Test
+    fun amazonMeskApiParser_extractsExactPlaylistTitleArtworkAndTracks() {
+        val sampleMeskJson = """
+            {
+              "methods": [
+                {
+                  "interface": "TemplateListInterface.v1_0.CreateAndBindTemplateMethod",
+                  "template": {
+                    "interface": "Web.TemplatesInterface.v1_0.Touch.DetailTemplateInterface.DetailTemplate",
+                    "headerText": {
+                      "interface": "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.TextElement",
+                      "text": "Esa"
+                    },
+                    "headerImage": "https://m.media-amazon.com/images/I/81X41vnnzHL._US2800_BL50_BG34,34,34_CLa%7C2800,2800.jpg",
+                    "widgets": [
+                      {
+                        "interface": "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.VisualTableWidgetElement",
+                        "items": [
+                          {
+                            "interface": "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.VisualRowItemElement",
+                            "primaryText": "Meri Zindagi Hai Tu",
+                            "secondaryText1": "Asim Azhar",
+                            "secondaryText2": "Meri Zindagi Hai Tu",
+                            "secondaryText3": "03:46",
+                            "image": "https://m.media-amazon.com/images/I/81X41vnnzHL._SX472_SY472_BL0_QL100_.jpg"
+                          },
+                          {
+                            "interface": "Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.VisualRowItemElement",
+                            "primaryText": "Pal Pal (with Talwiinder)",
+                            "secondaryText1": "Afusic",
+                            "secondaryText2": "Pal Pal (with Talwiinder)",
+                            "secondaryText3": "03:28",
+                            "image": "https://m.media-amazon.com/images/I/81ETLSf-niL._SX472_SY472_BL0_QL100_.jpg"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = com.example.data.remote.AmazonMusicPlaylistExtractor.parseAmazonApiPayloadJson(sampleMeskJson)
+        assertEquals("Esa", parsed.title)
+        assertTrue(parsed.artworkUrl.contains("_CLa"))
+        assertEquals(2, parsed.tracks.size)
+        assertEquals("Meri Zindagi Hai Tu", parsed.tracks[0].title)
+        assertEquals("Asim Azhar", parsed.tracks[0].artist)
+        assertEquals(226_000L, parsed.tracks[0].durationMs)
+        assertEquals("Pal Pal (with Talwiinder)", parsed.tracks[1].title)
+        assertEquals("Afusic", parsed.tracks[1].artist)
+    }
+
+    @Test
+    fun amazonTrackId_andPlatformStreamChecks_behaveConsistently() {
+        val repo = MusicRepository(musicDao = null)
+        val amazonUrl = "https://music.amazon.in/playlists/B01ABCDEFG?ref=dm_sh_123"
+        assertEquals(amazonUrl, repo.extractPlaylistUrlFromInput(amazonUrl))
+
+        val ytTrack = SongItem(
+            id = "dQw4w9WgXcQ",
+            title = "Never Gonna Give You Up",
+            artist = "Rick Astley",
+            durationMs = 213_000L,
+            artworkUrl = ""
+        )
+        val amazonTrack = SongItem(
+            id = "amazon_01",
+            title = "Esa",
+            artist = "Afusic",
+            durationMs = 208_000L,
+            artworkUrl = ""
+        )
+        assertEquals("never gonna give you up|rick astley", repo.songDeduplicationSignature(ytTrack))
+        assertEquals("esa|afusic", repo.songDeduplicationSignature(amazonTrack))
+    }
+
+    @Test
+    fun downloadsHelpers_formatDurationStorageAndFilterSortAccurately() {
+        assertEquals("0m", formatDownloadsDuration(emptyList()))
+        assertEquals("0.0 MB", formatDownloadsStorage(0L, 0))
+        assertEquals("1.50 GB", formatDownloadsStorage(1_610_612_736L, 200))
+
+        val s1 = SongItem(id = "dl_1", title = "Kesariya", artist = "Arijit Singh", durationMs = 268_000L, artworkUrl = "", albumName = "Brahmastra")
+        val s2 = SongItem(id = "dl_2", title = "Aayat", artist = "Arijit Singh", durationMs = 262_000L, artworkUrl = "", albumName = "Bajirao Mastani")
+        val s3 = SongItem(id = "dl_3", title = "Starboy", artist = "The Weeknd", durationMs = 230_000L, artworkUrl = "", albumName = "Starboy")
+        val tracks = listOf(s1, s2, s3)
+
+        assertEquals("12m", formatDownloadsDuration(tracks))
+        assertEquals("10.2 MB", formatDownloadsStorage(null, tracks.size))
+
+        val filteredByArtist = filterOfflineDownloads(tracks, "  arijit  ", TrackSortOrder.TITLE_ASC)
+        assertEquals(listOf("dl_2", "dl_1"), filteredByArtist.map { it.id })
+
+        val sortedByArtist = filterOfflineDownloads(tracks, "", TrackSortOrder.ARTIST_ASC)
+        assertEquals(listOf("dl_2", "dl_1", "dl_3"), sortedByArtist.map { it.id })
     }
 }

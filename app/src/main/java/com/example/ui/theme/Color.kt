@@ -203,15 +203,9 @@ val ThemeOnPrimary: Color
     @Composable @ReadOnlyComposable
     get() = LocalStudioPalette.current.onPrimary
 
-val DeepIndigo = Color(0xFF4F46E5)
-
 val SunsetCoral: Color
     @Composable @ReadOnlyComposable
     get() = LocalStudioPalette.current.accentCoral
-
-val AmberPulse: Color
-    @Composable @ReadOnlyComposable
-    get() = LocalStudioPalette.current.accentAmber
 
 val AlabasterWhite: Color
     @Composable @ReadOnlyComposable

@@ -10,20 +10,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -41,7 +48,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.PendingSharedMedia
 import com.example.data.model.PlaylistItem
+import com.example.data.model.SharedLinkKind
 import com.example.data.model.SongItem
 import com.example.ui.components.PlatformBadgePill
 import com.example.ui.theme.AlabasterWhite
@@ -441,3 +450,171 @@ internal fun AddToPlaylistBottomSheet(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SharedLinkImportBottomSheet(
+    pending: PendingSharedMedia,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val isPlaylist = pending.kind == SharedLinkKind.PLAYLIST
+    val headline = if (isPlaylist) {
+        "Import ${pending.platform} Playlist"
+    } else {
+        "Play ${pending.platform} Song"
+    }
+    val description = if (isPlaylist) {
+        "Fetch tracks from this shared playlist link and save it directly to Your Library."
+    } else {
+        "Find and stream this shared track immediately in Echoic."
+    }
+    val ctaLabel = when {
+        pending.isProcessing && isPlaylist -> "Importing Playlist…"
+        pending.isProcessing && !isPlaylist -> "Finding Track…"
+        isPlaylist -> "Import Playlist"
+        else -> "Play Song"
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!pending.isProcessing) onDismiss() },
+        containerColor = CarbonSurface,
+        contentColor = AlabasterWhite
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .padding(bottom = 26.dp)
+                .testTag("shared_link_import_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PlatformBadgePill(platform = pending.platform)
+                Surface(
+                    color = CarbonElevated,
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaylist) {
+                                Icons.AutoMirrored.Outlined.PlaylistPlay
+                            } else {
+                                Icons.Outlined.MusicNote
+                            },
+                            contentDescription = null,
+                            tint = CyberCyan,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isPlaylist) "PLAYLIST" else "SONG",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = CyberCyan
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    color = AlabasterWhite
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSlate
+                )
+            }
+
+            Surface(
+                color = CarbonElevated,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.75.dp, SubtleBorder, RoundedCornerShape(14.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Link,
+                        contentDescription = null,
+                        tint = ElectricMint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = pending.extractedUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AlabasterWhite,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !pending.isProcessing,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("shared_link_cancel_button")
+                ) {
+                    Text(
+                        text = "Cancel",
+                        color = MutedSlate,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Button(
+                    onClick = onConfirm,
+                    enabled = !pending.isProcessing,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricMint,
+                        contentColor = ThemeOnPrimary
+                    ),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(48.dp)
+                        .testTag("shared_link_confirm_button")
+                ) {
+                    if (pending.isProcessing) {
+                        CircularProgressIndicator(
+                            color = ThemeOnPrimary,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = ctaLabel,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

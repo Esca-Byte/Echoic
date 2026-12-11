@@ -20,10 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +67,8 @@ import com.example.ui.theme.tactileSquashPress
 internal fun TrackSortOrderChipsRow(
     selectedSortOrder: TrackSortOrder,
     onSelectSortOrder: (TrackSortOrder) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    availableOrders: List<TrackSortOrder> = TrackSortOrder.entries
 ) {
     Row(
         modifier = modifier
@@ -83,7 +84,7 @@ internal fun TrackSortOrderChipsRow(
             modifier = Modifier.padding(end = 2.dp)
         ) {
             Icon(
-                imageVector = Icons.Outlined.Sort,
+                imageVector = Icons.AutoMirrored.Outlined.Sort,
                 contentDescription = null,
                 tint = MutedSlate,
                 modifier = Modifier.size(15.dp)
@@ -98,7 +99,7 @@ internal fun TrackSortOrderChipsRow(
             )
         }
 
-        TrackSortOrder.entries.forEach { order ->
+        availableOrders.forEach { order ->
             val isSelected = selectedSortOrder == order
             val chipInteraction = remember { MutableInteractionSource() }
             Surface(
@@ -165,23 +166,16 @@ internal fun SongTrackRowCard(
     onOpenArtistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val rowInteraction = remember { MutableInteractionSource() }
     val rowModifier = if (isContainerless) {
         modifier
             .fillMaxWidth()
-            .tactileSquashPress(rowInteraction, pressedScaleX = 1.01f, pressedScaleY = 0.97f)
             .clip(RoundedCornerShape(12.dp))
             .background(if (isCurrentTrack) ElectricMint.copy(alpha = 0.08f) else Color.Transparent)
-            .clickable(
-                interactionSource = rowInteraction,
-                indication = null,
-                onClick = onPlayClick
-            )
+            .clickable(onClick = onPlayClick)
             .padding(horizontal = 4.dp, vertical = 7.dp)
     } else {
         modifier
             .fillMaxWidth()
-            .tactileSquashPress(rowInteraction, pressedScaleX = 1.01f, pressedScaleY = 0.97f)
             .clip(RoundedCornerShape(16.dp))
             .background(if (isCurrentTrack) CarbonElevated else CarbonSurface)
             .border(
@@ -189,11 +183,7 @@ internal fun SongTrackRowCard(
                 color = if (isCurrentTrack) ElectricMint.copy(alpha = 0.5f) else SubtleBorder.copy(alpha = 0.5f),
                 shape = RoundedCornerShape(16.dp)
             )
-            .clickable(
-                interactionSource = rowInteraction,
-                indication = null,
-                onClick = onPlayClick
-            )
+            .clickable(onClick = onPlayClick)
             .padding(horizontal = 12.dp, vertical = 9.dp)
     }
 

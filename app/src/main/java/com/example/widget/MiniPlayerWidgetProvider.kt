@@ -14,12 +14,16 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.MusicDatabase
 import com.example.data.local.PlaybackSessionStore
+import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.SongItem
+import com.example.data.repository.MusicRepository
 import com.example.service.PlaybackService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,32 +47,47 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action ?: return
-        if (action == ACTION_WIDGET_PLAY_PAUSE ||
-            action == ACTION_WIDGET_NEXT ||
-            action == ACTION_WIDGET_FAVORITE
+        if (action != ACTION_WIDGET_PLAY_PAUSE &&
+            action != ACTION_WIDGET_NEXT &&
+            action != ACTION_WIDGET_FAVORITE
         ) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val hasWidgetSong = !prefs.getString(KEY_SONG_ID, null).isNullOrBlank()
-            val hasSavedSessionSong = hasWidgetSong ||
-                PlaybackService.activeServiceSong != null ||
-                PlaybackSessionStore.loadSession(context)?.currentTrack != null
-            if (!hasSavedSessionSong) {
-                val launchIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                }
-                context.startActivity(launchIntent)
-                return
-            }
+            return
+        }
 
-            val serviceIntent = Intent(context, PlaybackService::class.java).apply {
-                this.action = action
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val hasWidgetSong = !prefs.getString(KEY_SONG_ID, null).isNullOrBlank()
+        val hasSavedSessionSong = hasWidgetSong ||
+            PlaybackService.activeServiceSong != null ||
+            PlaybackSessionStore.loadSession(context)?.currentTrack != null
+        if (!hasSavedSessionSong) {
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-            if (PlaybackService.activeServiceSong != null) {
-                runCatching { context.startService(serviceIntent) }
-                    .onFailure { ContextCompat.startForegroundService(context, serviceIntent) }
-            } else {
-                ContextCompat.startForegroundService(context, serviceIntent)
+            context.startActivity(launchIntent)
+            return
+        }
+
+        if (action == ACTION_WIDGET_FAVORITE && PlaybackService.activeServiceSong == null) {
+            val appContext = context.applicationContext
+            val pendingResult: PendingResult? = goAsync()
+            widgetScope.launch {
+                try {
+                    toggleColdWidgetFavorite(appContext)
+                } finally {
+                    pendingResult?.finish()
+                }
             }
+            return
+        }
+
+        val serviceIntent = Intent(context, PlaybackService::class.java).apply {
+            this.action = action
+        }
+        if (PlaybackService.activeServiceSong != null) {
+            runCatching { context.startService(serviceIntent) }
+                .onFailure { ContextCompat.startForegroundService(context, serviceIntent) }
+        } else {
+            ContextCompat.startForegroundService(context, serviceIntent)
         }
     }
 
@@ -99,6 +118,33 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
         @Volatile
         private var cachedArtworkBitmap: Bitmap? = null
 
+        @Volatile
+        private var latestRequestedArtworkUrl: String = ""
+
+        private suspend fun toggleColdWidgetFavorite(appContext: Context) {
+            val savedSession = PlaybackSessionStore.loadSession(appContext)
+            val targetSong = savedSession?.currentTrack ?: return
+            val dao = MusicDatabase.getInstance(appContext).musicDao()
+            val isNowFav = MusicRepository(dao).toggleFavorite(targetSong)
+            val updatedSong = targetSong.copy(isFavorite = isNowFav)
+            val updatedQueue = savedSession.queue.map {
+                if (it.id == updatedSong.id) it.copy(isFavorite = isNowFav) else it
+            }
+            val repeatMode = runCatching {
+                PlayerRepeatMode.valueOf(savedSession.repeatModeName)
+            }.getOrDefault(PlayerRepeatMode.OFF)
+            PlaybackSessionStore.saveSession(
+                context = appContext,
+                currentTrack = updatedSong,
+                queue = updatedQueue,
+                progressMs = savedSession.progressMs,
+                repeatMode = repeatMode,
+                isShuffled = savedSession.isShuffled,
+                autoQueuedIds = savedSession.autoQueuedIds.toSet()
+            )
+            syncWidget(appContext, updatedSong, false)
+        }
+
         fun syncWidget(
             context: Context,
             song: SongItem?,
@@ -120,21 +166,26 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(componentName)
             if (ids.isEmpty()) return
 
-            updateAllWidgetsFromPrefs(appContext, manager, ids)
-
             val artUrl = song?.artworkUrl.orEmpty()
+            latestRequestedArtworkUrl = artUrl
             if (artUrl.isNotBlank() && artUrl != cachedArtworkUrl) {
+                cachedArtworkUrl = ""
+                cachedArtworkBitmap = null
+                updateAllWidgetsFromPrefs(appContext, manager, ids)
                 widgetScope.launch {
                     val bitmap = loadRoundedArtworkBitmap(appContext, artUrl)
-                    if (bitmap != null) {
+                    if (bitmap != null && latestRequestedArtworkUrl == artUrl) {
                         cachedArtworkUrl = artUrl
                         cachedArtworkBitmap = bitmap
                         updateAllWidgetsFromPrefs(appContext, manager, ids)
                     }
                 }
-            } else if (artUrl.isBlank()) {
-                cachedArtworkUrl = ""
-                cachedArtworkBitmap = null
+            } else {
+                if (artUrl.isBlank()) {
+                    cachedArtworkUrl = ""
+                    cachedArtworkBitmap = null
+                }
+                updateAllWidgetsFromPrefs(appContext, manager, ids)
             }
         }
 
@@ -210,6 +261,14 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
                     setImageViewResource(
                         R.id.widget_btn_play_pause,
                         if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+                    )
+                    setViewVisibility(
+                        R.id.widget_wave_playing,
+                        if (isPlaying) View.VISIBLE else View.GONE
+                    )
+                    setViewVisibility(
+                        R.id.widget_wave_paused,
+                        if (isPlaying) View.GONE else View.VISIBLE
                     )
                     setImageViewResource(
                         R.id.widget_btn_favorite,

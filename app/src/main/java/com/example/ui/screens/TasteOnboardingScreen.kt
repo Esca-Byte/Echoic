@@ -62,6 +62,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -287,20 +288,17 @@ fun TasteOnboardingScreen(
                     ) {
                         val counterBg by animateColorAsState(
                             targetValue = if (isStepReady) ElectricMint.copy(alpha = 0.16f) else CarbonSurface,
-                            animationSpec = tween(200),
+                            animationSpec = MotionTokens.microTween(reduceMotion),
                             label = "onboardingCounterBg"
                         )
                         val counterBorder by animateColorAsState(
                             targetValue = if (isStepReady) ElectricMint.copy(alpha = 0.7f) else SubtleBorder,
-                            animationSpec = tween(200),
+                            animationSpec = MotionTokens.microTween(reduceMotion),
                             label = "onboardingCounterBorder"
                         )
                         val counterScale by animateFloatAsState(
-                            targetValue = if (isStepReady) 1.03f else 1f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
+                            targetValue = if (isStepReady && !reduceMotion) 1.03f else 1f,
+                            animationSpec = MotionTokens.snappySpring(reduceMotion),
                             label = "onboardingCounterScale"
                         )
                         Surface(
@@ -319,8 +317,8 @@ fun TasteOnboardingScreen(
                             ) {
                                 AnimatedVisibility(
                                     visible = isStepReady,
-                                    enter = scaleIn(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(150)),
-                                    exit = scaleOut(tween(120)) + fadeOut(tween(120))
+                                    enter = if (reduceMotion) fadeIn(tween(90)) else scaleIn(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(150)),
+                                    exit = if (reduceMotion) fadeOut(tween(80)) else scaleOut(tween(120)) + fadeOut(tween(120))
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.CheckCircle,
@@ -346,7 +344,8 @@ fun TasteOnboardingScreen(
                                 shape = CircleShape,
                                 border = BorderStroke(0.8.dp, SubtleBorder),
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .size(38.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         focusManager.clearFocus()
@@ -404,7 +403,7 @@ fun TasteOnboardingScreen(
                         text = if (currentStep == 1) {
                             "Blend Indian, regional, and global sounds to personalize your Echoic Home feed."
                         } else {
-                            "We'll auto-follow your picks and build your Your Taste Mix."
+                            "We'll auto-follow your picks and build your personalized Taste Mix."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MutedSlate
@@ -555,7 +554,7 @@ fun TasteOnboardingScreen(
                             containerColor = ElectricMint,
                             contentColor = ThemeOnPrimary,
                             disabledContainerColor = CarbonElevated,
-                            disabledContentColor = DimSlate
+                            disabledContentColor = MutedSlate
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -577,8 +576,12 @@ fun TasteOnboardingScreen(
                         AnimatedContent(
                             targetState = buttonText,
                             transitionSpec = {
-                                (fadeIn(tween(150)) + scaleIn(initialScale = 0.94f))
-                                    .togetherWith(fadeOut(tween(110)))
+                                if (reduceMotion) {
+                                    fadeIn(tween(90)).togetherWith(fadeOut(tween(70)))
+                                } else {
+                                    (fadeIn(tween(150)) + scaleIn(initialScale = 0.94f))
+                                        .togetherWith(fadeOut(tween(110)))
+                                }
                             },
                             label = "onboardingCtaLabel"
                         ) { label ->
@@ -692,8 +695,8 @@ private fun GenreSelectionStepContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val noteScale by animateFloatAsState(
-                            targetValue = if (selected) 1.15f else 1f,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                            targetValue = if (selected && !reduceMotion) 1.15f else 1f,
+                            animationSpec = MotionTokens.snappySpring(reduceMotion),
                             label = "genreNoteScale"
                         )
                         Icon(
@@ -710,8 +713,12 @@ private fun GenreSelectionStepContent(
                         AnimatedContent(
                             targetState = selected,
                             transitionSpec = {
-                                (scaleIn(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(140)))
-                                    .togetherWith(scaleOut(tween(110)) + fadeOut(tween(110)))
+                                if (reduceMotion) {
+                                    fadeIn(tween(80)).togetherWith(fadeOut(tween(70)))
+                                } else {
+                                    (scaleIn(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(140)))
+                                        .togetherWith(scaleOut(tween(110)) + fadeOut(tween(110)))
+                                }
                             },
                             label = "genreCheckPop"
                         ) { isChecked ->
@@ -779,7 +786,9 @@ private fun ArtistSelectionStepContent(
                 Text(
                     text = "Search Indian or global artists...",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = DimSlate
+                    color = MutedSlate.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             },
             leadingIcon = {
@@ -852,12 +861,34 @@ private fun ArtistSelectionStepContent(
                         .padding(horizontal = 32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "No artists matched \"$searchQuery\". Try another name or clear search.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSlate,
-                        textAlign = TextAlign.Center
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "No artists matched \"$searchQuery\". Try another name or clear search.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MutedSlate,
+                            textAlign = TextAlign.Center
+                        )
+                        OutlinedButton(
+                            onClick = { onSearchQueryChange("") },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(0.75.dp, SubtleBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = CarbonSurface,
+                                contentColor = ElectricMint
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("onboarding_clear_artist_search_button")
+                        ) {
+                            Text(
+                                text = "Clear Search",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -984,13 +1015,21 @@ private fun OnboardingArtistCard(
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = isSelected,
-                enter = scaleIn(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) + fadeIn(tween(140)),
-                exit = scaleOut(tween(110)) + fadeOut(tween(110)),
+                enter = if (reduceMotion) {
+                    fadeIn(tween(90))
+                } else {
+                    scaleIn(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioLowBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    ) + fadeIn(tween(140))
+                },
+                exit = if (reduceMotion) {
+                    fadeOut(tween(80))
+                } else {
+                    scaleOut(tween(110)) + fadeOut(tween(110))
+                },
                 modifier = Modifier.align(Alignment.BottomEnd)
             ) {
                 Box(

@@ -1,24 +1,21 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,25 +35,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,8 +63,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +77,6 @@ import com.example.data.model.AppThemeState
 import com.example.data.model.AudioQualitySettings
 import com.example.data.model.EqualizerBand
 import com.example.data.model.EqualizerState
-import com.example.data.model.SleepTimerState
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.StudioThemePreset
 import com.example.ui.theme.AlabasterWhite
@@ -88,35 +86,25 @@ import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.DimSlate
 import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalMotionConfig
+import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.MutedSlate
 import com.example.ui.theme.NeonViolet
 import com.example.ui.theme.PitchBlack
 import com.example.ui.theme.SubtleBorder
-import com.example.ui.theme.SunsetCoral
 import com.example.ui.theme.ThemeOnPrimary
 import com.example.ui.theme.resolveStudioPalette
+import com.example.ui.theme.tactileSquashPress
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
- * Redesigned Pro Studio Equalizer & DSP Console Tab:
- * - Master Studio Header with LED status & one-tap Flat/1.0x Reset
- * - Acoustic Preset Ribbon (Studio Warmth, Bass Boost, Desi Bass, Vocal Clarity, Treble Sparkle, Late Night, Flat)
- * - Live Cubic Bezier EQ Frequency Response Curve Graph
- * - 5-Band Tactile Vertical Studio Faders with drag & tap support
- * - Interactive Rotary Dials for Sub-Bass Boost, Playback Speed, and Pitch Shift
- * - Studio Smart Sleep Timer Console
+ * Studio Equalizer, Acoustic Presets, Themes & Audio Quality settings console.
  */
 @Composable
 fun StudioEqualizerConsole(
     equalizerState: EqualizerState,
-    playbackSpeed: Float,
-    playbackPitch: Float,
-    sleepTimerState: SleepTimerState,
     innerPadding: PaddingValues,
     onSetEqEnabled: (Boolean) -> Unit,
     onSetBandLevel: (Short, Short) -> Unit,
@@ -124,8 +112,6 @@ fun StudioEqualizerConsole(
     onApplyPreset: (String) -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit,
-    onStartSleepTimer: (Int, Boolean) -> Unit,
-    onCancelSleepTimer: () -> Unit,
     themeState: AppThemeState = AppThemeState(),
     onSelectThemePreset: (StudioThemePreset) -> Unit = {},
     onSetAmoledPureBlack: (Boolean) -> Unit = {},
@@ -134,6 +120,7 @@ fun StudioEqualizerConsole(
     onSelectStreamingQualityMode: (StreamingQualityMode) -> Unit = {},
     selectedTasteGenres: List<String> = emptyList(),
     onOpenTasteEditor: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val eqPresets = remember {
@@ -147,7 +134,6 @@ fun StudioEqualizerConsole(
             "Flat"
         )
     }
-    val sleepPresets = remember { listOf(15, 30, 45, 60) }
 
     Box(
         modifier = modifier
@@ -165,16 +151,45 @@ fun StudioEqualizerConsole(
             )
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .widthIn(max = 720.dp)
+                .align(Alignment.TopCenter)
+                .padding(innerPadding)
                 .padding(horizontal = 16.dp)
                 .testTag("settings_eq_lazy_column"),
-            contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // 0. Appearance & Premium Studio Themes Card
+            item(key = "settings_editorial_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_editorial_header"),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = AlabasterWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Themes, audio quality & studio EQ",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily
+                        ),
+                        color = MutedSlate,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             item(key = "studio_appearance_themes") {
                 AppearanceAndThemesCard(
                     themeState = themeState,
@@ -184,7 +199,6 @@ fun StudioEqualizerConsole(
                 )
             }
 
-            // 0.5 Compact Audio Quality Card (Auto, High Quality, Data Saver)
             item(key = "studio_audio_quality_data_saver") {
                 AudioQualityAndDataSaverCard(
                     settings = audioQualitySettings,
@@ -192,7 +206,6 @@ fun StudioEqualizerConsole(
                 )
             }
 
-            // 1. Sleek Equalizer Header Card with Master Power Switch
             item(key = "studio_eq_header") {
                 Surface(
                     color = CarbonSurface,
@@ -268,11 +281,13 @@ fun StudioEqualizerConsole(
                 }
             }
 
-            // 2. Acoustic Preset Ribbon Card
             item(key = "studio_eq_presets_ribbon") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = if (equalizerState.isEnabled) 1f else 0.56f
+                        }
                         .clip(RoundedCornerShape(22.dp))
                         .background(CarbonSurface)
                         .border(0.75.dp, SubtleBorder.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
@@ -296,12 +311,14 @@ fun StudioEqualizerConsole(
                             color = MutedSlate
                         )
                         Text(
-                            text = equalizerState.activePreset.uppercase(),
+                            text = if (equalizerState.isEnabled) equalizerState.activePreset.uppercase() else "BYPASSED",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = ElectricMint
+                            color = if (equalizerState.isEnabled) ElectricMint else MutedSlate,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -314,19 +331,31 @@ fun StudioEqualizerConsole(
                     ) {
                         eqPresets.forEach { preset ->
                             val isSelected = equalizerState.activePreset.equals(preset, ignoreCase = true)
+                            val chipInteraction = remember { MutableInteractionSource() }
                             Surface(
-                                color = if (isSelected) ElectricMint.copy(alpha = 0.16f) else CarbonElevated,
+                                color = if (isSelected && equalizerState.isEnabled) ElectricMint.copy(alpha = 0.16f) else CarbonElevated,
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .tactileSquashPress(
+                                        interactionSource = chipInteraction,
+                                        pressedScaleX = 0.96f,
+                                        pressedScaleY = 0.94f
+                                    )
                                     .clip(RoundedCornerShape(50))
                                     .border(
                                         width = if (isSelected) 1.dp else 0.5.dp,
                                         color = if (isSelected) ElectricMint else SubtleBorder.copy(alpha = 0.7f),
                                         shape = RoundedCornerShape(50)
                                     )
-                                    .clickable(enabled = equalizerState.isEnabled) {
+                                    .clickable(
+                                        interactionSource = chipInteraction,
+                                        indication = null,
+                                        enabled = equalizerState.isEnabled
+                                    ) {
                                         onApplyPreset(preset)
                                     }
+                                    .semantics { selected = isSelected }
                                     .testTag("eq_preset_chip_${preset.lowercase().replace(" ", "_")}")
                             ) {
                                 Text(
@@ -335,7 +364,8 @@ fun StudioEqualizerConsole(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     ),
                                     color = if (isSelected) ElectricMint else AlabasterWhite.copy(alpha = 0.88f),
-                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp)
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp)
                                 )
                             }
                         }
@@ -348,6 +378,9 @@ fun StudioEqualizerConsole(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = if (equalizerState.isEnabled) 1f else 0.62f
+                        }
                         .clip(RoundedCornerShape(24.dp))
                         .background(CarbonSurface)
                         .border(0.75.dp, SubtleBorder.copy(alpha = 0.75f), RoundedCornerShape(24.dp))
@@ -361,7 +394,8 @@ fun StudioEqualizerConsole(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.GraphicEq,
@@ -370,13 +404,15 @@ fun StudioEqualizerConsole(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "SOUND CURVE & FREQUENCY BANDS",
+                                text = "FREQUENCY BANDS",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.sp
                                 ),
-                                color = AlabasterWhite
+                                color = AlabasterWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -401,6 +437,7 @@ fun StudioEqualizerConsole(
                                     ),
                                     color = ElectricMint,
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(50))
                                         .background(ElectricMint.copy(alpha = 0.14f))
                                         .border(0.5.dp, ElectricMint.copy(alpha = 0.45f), RoundedCornerShape(50))
@@ -410,7 +447,7 @@ fun StudioEqualizerConsole(
                                             onSetSpeed(1.0f)
                                             onSetPitch(1.0f)
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
                                         .testTag("studio_eq_reset_flat_button")
                                 )
                             }
@@ -543,15 +580,13 @@ private fun StudioEqCurveGraph(
     isEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = LocalMotionConfig.current.reduceMotion
     val animatedFractions = bands.map { band ->
         val range = (band.maxLevelMb - band.minLevelMb).coerceAtLeast(1)
         val norm = ((band.currentLevelMb - band.minLevelMb).toFloat() / range.toFloat()).coerceIn(0f, 1f)
         val state by animateFloatAsState(
             targetValue = if (isEnabled) norm else 0.5f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            ),
+            animationSpec = MotionTokens.gentleSpring(reduceMotion),
             label = "eqCurveNode_${band.index}"
         )
         state
@@ -733,6 +768,7 @@ private fun StudioVerticalFaderChannel(
     onLevelChanged: (Short) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = LocalMotionConfig.current.reduceMotion
     val minMb = band.minLevelMb.toInt()
     val maxMb = band.maxLevelMb.toInt()
     val rangeMb = (maxMb - minMb).coerceAtLeast(1)
@@ -741,10 +777,7 @@ private fun StudioVerticalFaderChannel(
 
     val animatedFraction by animateFloatAsState(
         targetValue = if (isEnabled) currentFraction else 0.5f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = MotionTokens.snappySpring(reduceMotion),
         label = "verticalFader_${band.index}"
     )
 
@@ -1141,10 +1174,12 @@ private fun StudioThemePreviewCard(
             dynamicArtworkTint = false
         )
     }
+    val interactionSource = remember { MutableInteractionSource() }
 
     Column(
         modifier = Modifier
             .width(136.dp)
+            .tactileSquashPress(interactionSource, pressedScaleX = 0.96f, pressedScaleY = 0.95f)
             .clip(RoundedCornerShape(18.dp))
             .background(previewPalette.background)
             .border(
@@ -1152,7 +1187,12 @@ private fun StudioThemePreviewCard(
                 color = if (isSelected) previewPalette.primary else previewPalette.subtleBorder,
                 shape = RoundedCornerShape(18.dp)
             )
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .semantics { selected = isSelected }
             .padding(10.dp)
             .testTag("theme_preview_card_${preset.name.lowercase()}"),
         verticalArrangement = Arrangement.spacedBy(8.dp)

@@ -306,14 +306,12 @@ data class AppThemeState(
 @Serializable
 enum class StreamingQualityMode(
     val label: String,
-    val bitrateBadge: String,
-    val estimatedMbPerHour: Int,
     val subtitle: String
 ) {
-    AUTO("Auto", "Adaptive", 96, "High on Wi-Fi · Balanced on mobile"),
-    HIGH("Studio High", "320 kbps", 144, "Maximum clarity & rich studio detail"),
-    BALANCED("Balanced", "160 kbps", 72, "Crisp audio with faster loading"),
-    DATA_SAVER("Data Saver", "96 kbps", 42, "Fastest stream start & ~70% less data")
+    AUTO("Auto", "High on Wi-Fi · Balanced on mobile"),
+    HIGH("Studio High", "Maximum clarity & rich studio detail"),
+    BALANCED("Balanced", "Crisp audio with faster loading"),
+    DATA_SAVER("Data Saver", "Fastest stream start & ~70% less data")
 }
 
 @Immutable
@@ -331,3 +329,18 @@ enum class ReplayCardTheme(val label: String) {
     CHAMPAGNE_GOLD("Champagne Gold"),
     MIDNIGHT_OLED("Midnight OLED")
 }
+
+enum class SharedLinkKind(val label: String) {
+    PLAYLIST("Playlist"),
+    TRACK("Song")
+}
+
+@Immutable
+data class PendingSharedMedia(
+    val rawText: String,
+    val extractedUrl: String,
+    val platform: String,
+    val kind: SharedLinkKind,
+    val isProcessing: Boolean = false
+)
+

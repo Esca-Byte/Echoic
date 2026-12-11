@@ -46,7 +46,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.MusicNote
@@ -93,8 +92,6 @@ import com.example.data.model.ReplayCardTheme
 import com.example.ui.theme.AlabasterWhite
 import com.example.ui.theme.CarbonElevated
 import com.example.ui.theme.CarbonSurface
-import com.example.ui.theme.CyberCyan
-import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalMotionConfig
 import com.example.ui.theme.MotionTokens

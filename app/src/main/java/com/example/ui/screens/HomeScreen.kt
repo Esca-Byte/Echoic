@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -21,7 +20,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -37,6 +35,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,15 +43,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
@@ -65,22 +62,14 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.NightlightRound
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SelfImprovement
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,18 +78,13 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -118,75 +102,55 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material.icons.outlined.Verified
 import com.example.data.model.AlbumDetailData
 import com.example.data.model.AlbumReleaseItem
-import com.example.data.model.AppThemeState
 import com.example.data.model.ArtistProfileData
 import com.example.data.model.BatchDownloadProgress
 import com.example.data.model.BottomNavTab
-import java.io.File
 import com.example.data.model.EqualizerState
 import com.example.data.model.HomeDiscoveryData
 import com.example.data.model.LazyPlatformShelfKey
-import com.example.data.model.LibraryFilterCategory
-import com.example.data.model.ListeningStatsData
 import com.example.data.model.MoodCategoryItem
 import com.example.data.model.PlaylistItem
-import com.example.data.model.RelatedArtistItem
 import com.example.data.model.SearchArtistItem
 import com.example.data.model.SearchFilterType
 import com.example.data.model.SleepTimerState
 import com.example.data.model.SongItem
-import com.example.data.model.StudioThemePreset
 import com.example.data.model.TimeOfDayShelfData
 import com.example.data.model.TrackSortOrder
 import com.example.ui.components.AnimatedFavoriteButton
 import com.example.ui.components.EchoicReplayBottomSheet
 import com.example.ui.components.ExpandedPlayerSheet
-import com.example.ui.components.ListeningSnapshotCard
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.MiniWaveformIndicator
 import com.example.ui.components.OptimizedArtworkImage
 import com.example.ui.components.PlatformBadgePill
 import com.example.ui.components.SoftTonalCircleIconButton
+import com.example.ui.components.StudioEqualizerConsole
 import com.example.ui.components.rememberDynamicArtworkGlow
 import com.example.ui.theme.AlabasterWhite
 import com.example.ui.theme.CarbonElevated
@@ -219,8 +183,6 @@ import com.example.ui.theme.shimmerSweep
 import com.example.ui.theme.staggeredMountReveal
 import com.example.ui.theme.tactileSquashPress
 import com.example.ui.viewmodel.PlayerViewModel
-import java.util.Locale
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 @Composable
@@ -232,67 +194,21 @@ fun HomeScreen(
     val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     val isResolvingStream by viewModel.isResolvingStream.collectAsStateWithLifecycle()
-    val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
-    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
-    val playbackPitch by viewModel.playbackPitch.collectAsStateWithLifecycle()
-    val equalizerState by viewModel.equalizerState.collectAsStateWithLifecycle()
-    val themeState by viewModel.themeState.collectAsStateWithLifecycle()
-    val audioQualitySettings by viewModel.audioQualitySettings.collectAsStateWithLifecycle()
-
-    val homeDiscoveryData by viewModel.homeDiscoveryData.collectAsStateWithLifecycle()
-    val homeFeedSongs by viewModel.homeFeedSongs.collectAsStateWithLifecycle()
-    val isHomeLoading by viewModel.isHomeLoading.collectAsStateWithLifecycle()
-    val loadingLazyShelves by viewModel.loadingLazyShelves.collectAsStateWithLifecycle()
-    val loadedLazyShelves by viewModel.loadedLazyShelves.collectAsStateWithLifecycle()
     val selectedPlaylist by viewModel.selectedPlaylist.collectAsStateWithLifecycle()
-    val selectedPlaylistTracks by viewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
-    val isPlaylistTracksLoading by viewModel.isPlaylistTracksLoading.collectAsStateWithLifecycle()
-    val hasMorePlaylistTracks by viewModel.hasMorePlaylistTracks.collectAsStateWithLifecycle()
-    val isPlaylistLoadingMore by viewModel.isPlaylistLoadingMore.collectAsStateWithLifecycle()
     val selectedArtistProfile by viewModel.selectedArtistProfile.collectAsStateWithLifecycle()
-    val isArtistLoading by viewModel.isArtistLoading.collectAsStateWithLifecycle()
     val selectedAlbumDetail by viewModel.selectedAlbumDetail.collectAsStateWithLifecycle()
-    val isAlbumLoading by viewModel.isAlbumLoading.collectAsStateWithLifecycle()
-    val followedArtists by viewModel.followedArtists.collectAsStateWithLifecycle()
-    val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
-    val smartAutoPlaylists by viewModel.smartAutoPlaylists.collectAsStateWithLifecycle()
-
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
-    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
-    val searchPlaylistResults by viewModel.searchPlaylistResults.collectAsStateWithLifecycle()
-    val searchArtistResults by viewModel.searchArtistResults.collectAsStateWithLifecycle()
-    val lastSearchedQuery by viewModel.lastSearchedQuery.collectAsStateWithLifecycle()
-    val lastSearchResults by viewModel.lastSearchResults.collectAsStateWithLifecycle()
-    val lastSearchPlaylistResults by viewModel.lastSearchPlaylistResults.collectAsStateWithLifecycle()
-    val lastSearchArtistResults by viewModel.lastSearchArtistResults.collectAsStateWithLifecycle()
-    val selectedSearchFilter by viewModel.selectedSearchFilter.collectAsStateWithLifecycle()
-    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
-    val favoriteSongs by viewModel.favoriteSongs.collectAsStateWithLifecycle()
-    val importedPlaylists by viewModel.importedPlaylists.collectAsStateWithLifecycle()
-    val isImportingPlaylist by viewModel.isImportingPlaylist.collectAsStateWithLifecycle()
-    val isSyncingPlaylist by viewModel.isSyncingPlaylist.collectAsStateWithLifecycle()
-    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
-    val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
-    val batchDownloadProgress by viewModel.batchDownloadProgress.collectAsStateWithLifecycle()
-    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
-    val recentlyPlayedSongs by viewModel.recentlyPlayedSongs.collectAsStateWithLifecycle()
-    val selectedMoodFilter by viewModel.selectedMoodFilter.collectAsStateWithLifecycle()
+    val pendingSharedMedia by viewModel.pendingSharedMedia.collectAsStateWithLifecycle()
     val isPlayerExpanded by viewModel.isPlayerExpanded.collectAsStateWithLifecycle()
     val statusBannerMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
     val hasCompletedOnboarding by viewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
     val isEditingTaste by viewModel.isEditingTaste.collectAsStateWithLifecycle()
-    val onboardingArtists by viewModel.onboardingArtists.collectAsStateWithLifecycle()
-    val onboardingArtistSearchQuery by viewModel.onboardingArtistSearchQuery.collectAsStateWithLifecycle()
-    val onboardingArtistSearchResults by viewModel.onboardingArtistSearchResults.collectAsStateWithLifecycle()
-    val isSearchingOnboardingArtists by viewModel.isSearchingOnboardingArtists.collectAsStateWithLifecycle()
-    val selectedTasteGenres by viewModel.selectedTasteGenres.collectAsStateWithLifecycle()
-    val selectedTasteArtistNames by viewModel.selectedTasteArtistNames.collectAsStateWithLifecycle()
-    val personalizedForYouSongs by viewModel.personalizedForYouSongs.collectAsStateWithLifecycle()
-    val personalizedForYouPlaylists by viewModel.personalizedForYouPlaylists.collectAsStateWithLifecycle()
-    val isPersonalizingForYou by viewModel.isPersonalizingForYou.collectAsStateWithLifecycle()
-    val timeOfDayShelf by viewModel.timeOfDayShelf.collectAsStateWithLifecycle()
-    val isTimeOfDayLoading by viewModel.isTimeOfDayLoading.collectAsStateWithLifecycle()
+
+    // Hoist per-tab scroll state at root level so switching bottom tabs preserves exact scroll position.
+    val homeListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
+    val downloadsListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
 
     var songPendingAddToPlaylist by remember { mutableStateOf<SongItem?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -300,7 +216,6 @@ fun HomeScreen(
 
     val focusManager = LocalFocusManager.current
     val currentTrackId = currentTrack?.id
-    val downloadedSongIds = remember(offlineSongs) { offlineSongs.map { it.id }.toSet() }
     val showTasteScreen = !hasCompletedOnboarding || isEditingTaste
 
     BackHandler(enabled = !showTasteScreen && selectedAlbumDetail != null && !isPlayerExpanded) {
@@ -320,8 +235,12 @@ fun HomeScreen(
     }
 
     LaunchedEffect(statusBannerMessage) {
-        if (statusBannerMessage != null) {
-            delay(2_200L)
+        val currentMsg = statusBannerMessage
+        if (currentMsg != null) {
+            val isLongNotice = currentMsg.contains("Could not", ignoreCase = true) ||
+                currentMsg.contains("Please", ignoreCase = true) ||
+                currentMsg.contains("Unavailable", ignoreCase = true)
+            delay(if (isLongNotice) 4_200L else 2_200L)
             viewModel.clearStatusBanner()
         }
     }
@@ -338,7 +257,6 @@ fun HomeScreen(
             contentWindowInsets = WindowInsets.statusBars,
             bottomBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Principle #19 (Peak-End Rule): Celebratory milestone banner with spring check & haptics
                     PeakEndMilestoneBanner(
                         message = statusBannerMessage,
                         modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -373,12 +291,11 @@ fun HomeScreen(
                         }
                     }
 
-                    // Minimal Icon-Only Bottom Navigation Bar with Tonal Circular Indicator
                     SomifyBottomNavigationBar(
                         selectedTab = selectedBottomTab,
                         onSelectTab = { tab ->
                             viewModel.closeAlbumDetail()
-                            viewModel.closeArtistHub()
+                            viewModel.closeArtistHub(clearBackStack = true)
                             viewModel.closePlaylistDetail()
                             viewModel.selectBottomTab(tab)
                         }
@@ -410,173 +327,53 @@ fun HomeScreen(
                     label = "bottomNavTabTransition",
                     modifier = Modifier.fillMaxSize()
                 ) { activeBottomTab ->
-                when (activeBottomTab) {
-                    BottomNavTab.HOME -> {
-                        RichHomeTabContent(
-                            moodCategories = viewModel.moodCategories,
-                            discoveryData = homeDiscoveryData,
-                            importedPlaylists = importedPlaylists,
-                            recentlyPlayedSongs = recentlyPlayedSongs,
-                            homeFeedSongs = homeFeedSongs,
-                            selectedTasteGenres = selectedTasteGenres,
-                            personalizedForYouSongs = personalizedForYouSongs,
-                            personalizedForYouPlaylists = personalizedForYouPlaylists,
-                            isPersonalizingForYou = isPersonalizingForYou,
-                            timeOfDayShelf = timeOfDayShelf,
-                            isTimeOfDayLoading = isTimeOfDayLoading,
-                            isHomeLoading = isHomeLoading,
-                            loadingLazyShelves = loadingLazyShelves,
-                            loadedLazyShelves = loadedLazyShelves,
+                    when (activeBottomTab) {
+                        BottomNavTab.HOME -> HomeTabBridge(
+                            viewModel = viewModel,
+                            listState = homeListState,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             isResolvingStream = isResolvingStream,
-                            selectedMoodFilter = selectedMoodFilter,
-                            innerPadding = innerPadding,
-                            onRefreshDiscovery = viewModel::refreshHomeDiscovery,
-                            onLoadLazyShelf = viewModel::loadLazyHomeShelf,
-                            onSelectMood = viewModel::selectMoodCategory,
-                            onOpenPlaylist = viewModel::openPlaylist,
-                            onPlayPlaylist = { pl -> viewModel.playPlaylist(pl, shuffle = false) },
-                            onPlaySong = viewModel::playSong,
-                            onAddToQueue = viewModel::addToQueue,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onClearRecentlyPlayed = viewModel::clearRecentlyPlayedSongs,
-                            onOpenSearchTab = { viewModel.selectBottomTab(BottomNavTab.SEARCH) },
-                            onOpenArtist = viewModel::openArtistHub,
-                            onOpenTasteEditor = viewModel::openTasteEditor
+                            innerPadding = innerPadding
                         )
-                    }
-                    BottomNavTab.SEARCH -> {
-                        SearchTabScreenContent(
+                        BottomNavTab.SEARCH -> SearchTabBridge(
+                            viewModel = viewModel,
+                            listState = searchListState,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             isResolvingStream = isResolvingStream,
-                            searchQuery = searchQuery,
-                            searchSuggestions = searchSuggestions,
-                            searchResults = searchResults,
-                            searchPlaylistResults = searchPlaylistResults,
-                            searchArtistResults = searchArtistResults,
-                            lastSearchedQuery = lastSearchedQuery,
-                            lastSearchResults = lastSearchResults,
-                            lastSearchPlaylistResults = lastSearchPlaylistResults,
-                            lastSearchArtistResults = lastSearchArtistResults,
-                            selectedSearchFilter = selectedSearchFilter,
-                            importedPlaylists = importedPlaylists,
-                            downloadedSongIds = downloadedSongIds,
-                            downloadingSongIds = downloadingSongIds,
-                            recentSearches = recentSearches,
-                            isSearching = isSearching,
                             innerPadding = innerPadding,
-                            onQueryChange = viewModel::onSearchQueryChange,
-                            onSubmitSearch = viewModel::submitSearchQuery,
-                            onRecordSearchHistory = viewModel::saveSearchQueryToHistory,
-                            onSelectSearchFilter = viewModel::selectSearchFilter,
-                            onRemoveRecentSearch = viewModel::removeRecentSearch,
-                            onClearAllRecentSearches = viewModel::clearAllRecentSearches,
-                            onPlaySong = viewModel::playSong,
-                            onAddToQueue = viewModel::addToQueue,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onToggleDownload = viewModel::toggleOfflineDownload,
                             onAddToPlaylist = { song -> songPendingAddToPlaylist = song },
-                            onOpenArtist = { artistName ->
-                                focusManager.clearFocus()
-                                viewModel.openArtistHub(artistName)
-                            },
-                            onOpenPlaylist = { playlist ->
-                                focusManager.clearFocus()
-                                viewModel.saveSearchQueryToHistory(searchQuery)
-                                viewModel.openPlaylist(playlist)
-                            },
-                            onPlayPlaylist = { playlist ->
-                                focusManager.clearFocus()
-                                viewModel.saveSearchQueryToHistory(searchQuery)
-                                viewModel.playPlaylist(playlist, shuffle = false)
-                            },
-                            onToggleFavoritePlaylist = viewModel::toggleFavoritePlaylist,
                             onClearFocus = { focusManager.clearFocus() }
                         )
-                    }
-                    BottomNavTab.LIBRARY -> {
-                        LibraryTabScreenContent(
-                            favoriteSongs = favoriteSongs,
-                            listeningStats = listeningStats,
-                            followedArtists = followedArtists,
-                            smartAutoPlaylists = smartAutoPlaylists,
-                            downloadedSongIds = downloadedSongIds,
-                            downloadingSongIds = downloadingSongIds,
-                            batchDownloadProgress = batchDownloadProgress,
-                            importedPlaylists = importedPlaylists,
-                            isImportingPlaylist = isImportingPlaylist,
+                        BottomNavTab.LIBRARY -> LibraryTabBridge(
+                            viewModel = viewModel,
+                            listState = libraryListState,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             isResolvingStream = isResolvingStream,
                             innerPadding = innerPadding,
-                            onPlaySong = { song, list -> viewModel.playSong(song, list) },
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onAddToQueue = viewModel::addToQueue,
-                            onToggleDownload = viewModel::toggleOfflineDownload,
-                            onDownloadAllLiked = {
-                                viewModel.downloadEntireCollection("Liked Songs", favoriteSongs)
-                            },
                             onAddToPlaylist = { song -> songPendingAddToPlaylist = song },
-                            onOpenArtist = viewModel::openArtistHub,
                             onOpenCreatePlaylistDialog = { showCreatePlaylistDialog = true },
-                            onImportPlaylistUrl = { rawUrl, onDone ->
-                                focusManager.clearFocus()
-                                viewModel.importPlaylistFromLink(rawUrl, onDone)
-                            },
-                            onOpenPlaylist = viewModel::openPlaylist,
-                            onPlayPlaylist = { pl -> viewModel.playPlaylist(pl, shuffle = false) },
-                            onRemoveImportedPlaylist = viewModel::removeImportedPlaylist,
-                            onOpenEchoicReplay = { showEchoicReplaySheet = true }
+                            onOpenEchoicReplay = { showEchoicReplaySheet = true },
+                            onClearFocus = { focusManager.clearFocus() }
                         )
-                    }
-                    BottomNavTab.DOWNLOADS -> {
-                        OfflineDownloadsTabScreenContent(
-                            offlineSongs = offlineSongs,
-                            downloadingSongIds = downloadingSongIds,
-                            batchDownloadProgress = batchDownloadProgress,
+                        BottomNavTab.DOWNLOADS -> DownloadsTabBridge(
+                            viewModel = viewModel,
+                            listState = downloadsListState,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             isResolvingStream = isResolvingStream,
                             innerPadding = innerPadding,
-                            onPlaySong = { song, list -> viewModel.playSong(song, list) },
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onAddToQueue = viewModel::addToQueue,
-                            onToggleDownload = viewModel::toggleOfflineDownload,
-                            onCancelBatchDownload = viewModel::cancelBatchDownload,
-                            onClearAllDownloads = viewModel::clearAllOfflineDownloads,
                             onAddToPlaylist = { song -> songPendingAddToPlaylist = song },
-                            onOpenArtist = viewModel::openArtistHub,
-                            onDiscoverMusicClick = { viewModel.selectBottomTab(BottomNavTab.SEARCH) }
+                            onClearFocus = { focusManager.clearFocus() }
+                        )
+                        BottomNavTab.SETTINGS -> SettingsTabBridge(
+                            viewModel = viewModel,
+                            listState = settingsListState,
+                            innerPadding = innerPadding
                         )
                     }
-                    BottomNavTab.SETTINGS -> {
-                        SettingsAndEqTabScreen(
-                            equalizerState = equalizerState,
-                            themeState = themeState,
-                            audioQualitySettings = audioQualitySettings,
-                            playbackSpeed = playbackSpeed,
-                            playbackPitch = playbackPitch,
-                            sleepTimerState = sleepTimerState,
-                            selectedTasteGenres = selectedTasteGenres,
-                            innerPadding = innerPadding,
-                            onSetEqEnabled = viewModel::setEqualizerEnabled,
-                            onSetBandLevel = viewModel::setEqualizerBandLevel,
-                            onSetBassBoost = viewModel::setBassBoostStrength,
-                            onApplyPreset = viewModel::applyEqualizerPreset,
-                            onSetSpeed = viewModel::setPlaybackSpeed,
-                            onSetPitch = viewModel::setPlaybackPitch,
-                            onSelectThemePreset = viewModel::selectThemePreset,
-                            onSetAmoledPureBlack = viewModel::setAmoledPureBlack,
-                            onSetDynamicArtworkTint = viewModel::setDynamicArtworkTint,
-                            onSelectStreamingQualityMode = viewModel::setStreamingQualityMode,
-                            onStartSleepTimer = viewModel::startSleepTimer,
-                            onCancelSleepTimer = viewModel::cancelSleepTimer,
-                            onOpenTasteEditor = viewModel::openTasteEditor
-                        )
-                    }
-                }
                 }
 
                 // Dedicated Playlist Detail Screen Overlay
@@ -601,54 +398,13 @@ fun HomeScreen(
                     ) + fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(170))
                 ) {
                     selectedPlaylist?.let { activePlaylist ->
-                        val isPlaylistSaved = remember(importedPlaylists, activePlaylist.id, activePlaylist.remotePlaylistId) {
-                            importedPlaylists.any {
-                                it.id == activePlaylist.id ||
-                                    (it.remotePlaylistId.isNotBlank() && it.remotePlaylistId == activePlaylist.remotePlaylistId)
-                            }
-                        }
-                        val canRenamePlaylist = activePlaylist.id.startsWith("custom_")
-                        PlaylistDetailScreen(
-                            playlist = activePlaylist,
-                            tracks = selectedPlaylistTracks,
-                            downloadedSongIds = downloadedSongIds,
-                            batchDownloadProgress = batchDownloadProgress,
-                            isLoadingTracks = isPlaylistTracksLoading,
-                            hasMoreTracks = hasMorePlaylistTracks,
-                            isLoadingMoreTracks = isPlaylistLoadingMore,
-                            isSyncingPlaylist = isSyncingPlaylist,
-                            isPlaylistFavorite = isPlaylistSaved,
-                            canEditTracks = isPlaylistSaved,
-                            canRenamePlaylist = canRenamePlaylist,
+                        PlaylistDetailOverlayBridge(
+                            viewModel = viewModel,
+                            activePlaylist = activePlaylist,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             isResolvingStream = isResolvingStream,
-                            innerPadding = innerPadding,
-                            onBack = viewModel::closePlaylistDetail,
-                            onPlayAll = { viewModel.playPlaylist(activePlaylist, shuffle = false) },
-                            onShufflePlay = { viewModel.playPlaylist(activePlaylist, shuffle = true) },
-                            onDownloadAll = {
-                                viewModel.downloadEntireCollection(activePlaylist.title, selectedPlaylistTracks)
-                            },
-                            onCancelBatchDownload = viewModel::cancelBatchDownload,
-                            onLoadMoreTracks = viewModel::loadNextPlaylistPage,
-                            onSyncPlaylist = viewModel::syncSelectedPlaylist,
-                            onToggleFavoritePlaylist = { viewModel.toggleFavoritePlaylist(activePlaylist) },
-                            onRenamePlaylist = { newTitle, newSubtitle ->
-                                viewModel.renamePlaylist(activePlaylist.id, newTitle, newSubtitle)
-                            },
-                            onRemoveTrack = { song ->
-                                viewModel.removeTrackFromPlaylist(activePlaylist.id, song.id)
-                            },
-                            onMoveTrack = { fromIdx, toIdx ->
-                                viewModel.moveTrackInPlaylist(activePlaylist.id, fromIdx, toIdx)
-                            },
-                            onPlaySong = { song ->
-                                viewModel.playSong(song, selectedPlaylistTracks)
-                            },
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onAddToQueue = viewModel::addToQueue,
-                            onOpenArtist = viewModel::openArtistHub
+                            innerPadding = innerPadding
                         )
                     }
                 }
@@ -675,37 +431,14 @@ fun HomeScreen(
                     ) + fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(170))
                 ) {
                     selectedArtistProfile?.let { activeArtist ->
-                        val isFollowing = remember(followedArtists, activeArtist.name) {
-                            followedArtists.any { it.name.equals(activeArtist.name, ignoreCase = true) }
-                        }
-                        ArtistHubScreen(
-                            artistProfile = activeArtist,
-                            isLoading = isArtistLoading,
-                            isFollowing = isFollowing,
+                        ArtistHubOverlayBridge(
+                            viewModel = viewModel,
+                            activeArtist = activeArtist,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             isResolvingStream = isResolvingStream,
-                            downloadedSongIds = downloadedSongIds,
-                            downloadingSongIds = downloadingSongIds,
                             innerPadding = innerPadding,
-                            onBack = viewModel::closeArtistHub,
-                            onPlayAll = { viewModel.playArtistTopSongs(shuffle = false) },
-                            onShufflePlay = { viewModel.playArtistTopSongs(shuffle = true) },
-                            onStartArtistRadio = { viewModel.startArtistRadio(activeArtist) },
-                            onToggleFollow = {
-                                viewModel.toggleFollowArtist(activeArtist.name, activeArtist.artworkUrl)
-                            },
-                            onOpenAlbum = { album -> viewModel.openAlbumDetail(album) },
-                            onPlaySong = { song ->
-                                viewModel.playSong(song, activeArtist.topSongs)
-                            },
-                            onAddToQueue = viewModel::addToQueue,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onToggleDownload = viewModel::toggleOfflineDownload,
-                            onAddToPlaylist = { song -> songPendingAddToPlaylist = song },
-                            onSelectSimilarArtist = { similarName ->
-                                viewModel.openArtistHub(similarName, pushCurrentToBackStack = true)
-                            }
+                            onAddToPlaylist = { song -> songPendingAddToPlaylist = song }
                         )
                     }
                 }
@@ -732,32 +465,13 @@ fun HomeScreen(
                     ) + fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = tween(170))
                 ) {
                     selectedAlbumDetail?.let { activeAlbum ->
-                        AlbumDetailScreen(
-                            albumDetail = activeAlbum,
-                            isLoading = isAlbumLoading,
-                            downloadedSongIds = downloadedSongIds,
-                            downloadingSongIds = downloadingSongIds,
-                            batchDownloadProgress = batchDownloadProgress,
+                        AlbumDetailOverlayBridge(
+                            viewModel = viewModel,
+                            activeAlbum = activeAlbum,
                             currentTrackId = currentTrackId,
                             isPlaying = isPlaying,
                             isResolvingStream = isResolvingStream,
                             innerPadding = innerPadding,
-                            onBack = viewModel::closeAlbumDetail,
-                            onPlayAlbum = { viewModel.playAlbum(shuffle = false) },
-                            onShuffleAlbum = { viewModel.playAlbum(shuffle = true) },
-                            onDownloadAlbum = {
-                                viewModel.downloadEntireCollection(activeAlbum.title, activeAlbum.tracks)
-                            },
-                            onOpenArtist = { artistName ->
-                                viewModel.closeAlbumDetail()
-                                viewModel.openArtistHub(artistName)
-                            },
-                            onPlaySong = { song ->
-                                viewModel.playSong(song, activeAlbum.tracks)
-                            },
-                            onAddToQueue = viewModel::addToQueue,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onToggleDownload = viewModel::toggleOfflineDownload,
                             onAddToPlaylist = { song -> songPendingAddToPlaylist = song }
                         )
                     }
@@ -765,7 +479,7 @@ fun HomeScreen(
             }
         }
 
-        // Full-Screen Origin-Aware Spring-Physics Expanded Player Sheet (#2 Origin Awareness + #9 Slow In, Slow Out)
+        // Full-Screen Origin-Aware Spring-Physics Expanded Player Sheet
         AnimatedVisibility(
             visible = isPlayerExpanded && currentTrack != null,
             enter = if (reduceMotion) {
@@ -798,12 +512,6 @@ fun HomeScreen(
                     viewModel = viewModel,
                     activeSong = activeSong,
                     isPlaying = isPlaying,
-                    isDownloaded = downloadedSongIds.contains(activeSong.id),
-                    isDownloading = downloadingSongIds.contains(activeSong.id),
-                    sleepTimerState = sleepTimerState,
-                    playbackSpeed = playbackSpeed,
-                    playbackPitch = playbackPitch,
-                    equalizerState = equalizerState,
                     onOpenAddToPlaylist = { song -> songPendingAddToPlaylist = song }
                 )
             }
@@ -820,6 +528,7 @@ fun HomeScreen(
         }
 
         songPendingAddToPlaylist?.let { targetSong ->
+            val importedPlaylists by viewModel.importedPlaylists.collectAsStateWithLifecycle()
             AddToPlaylistBottomSheet(
                 song = targetSong,
                 playlists = importedPlaylists,
@@ -848,9 +557,18 @@ fun HomeScreen(
         }
 
         if (showEchoicReplaySheet) {
+            val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
             EchoicReplayBottomSheet(
                 stats = listeningStats,
                 onDismiss = { showEchoicReplaySheet = false }
+            )
+        }
+
+        pendingSharedMedia?.let { pending ->
+            SharedLinkImportBottomSheet(
+                pending = pending,
+                onDismiss = viewModel::dismissPendingSharedMedia,
+                onConfirm = viewModel::confirmPendingSharedMedia
             )
         }
 
@@ -859,22 +577,491 @@ fun HomeScreen(
             enter = fadeIn(),
             exit = fadeOut() + slideOutVertically { it / 6 }
         ) {
-            TasteOnboardingScreen(
-                genres = viewModel.onboardingGenres,
-                artists = onboardingArtists,
-                artistSearchQuery = onboardingArtistSearchQuery,
-                artistSearchResults = onboardingArtistSearchResults,
-                isSearchingArtists = isSearchingOnboardingArtists,
-                onArtistSearchQueryChange = viewModel::onOnboardingArtistSearchQueryChange,
-                onCompleteOnboarding = viewModel::completeOnboarding,
-                initialGenreTitles = selectedTasteGenres,
-                initialArtistNames = selectedTasteArtistNames,
-                isEditMode = hasCompletedOnboarding && isEditingTaste,
-                onDismissEdit = viewModel::dismissTasteEditor,
-                modifier = Modifier.fillMaxSize()
+            TasteOnboardingOverlayBridge(
+                viewModel = viewModel,
+                hasCompletedOnboarding = hasCompletedOnboarding,
+                isEditingTaste = isEditingTaste
             )
         }
     }
+}
+
+@Composable
+private fun HomeTabBridge(
+    viewModel: PlayerViewModel,
+    listState: LazyListState,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    isResolvingStream: Boolean,
+    innerPadding: PaddingValues
+) {
+    val homeDiscoveryData by viewModel.homeDiscoveryData.collectAsStateWithLifecycle()
+    val importedPlaylists by viewModel.importedPlaylists.collectAsStateWithLifecycle()
+    val recentlyPlayedSongs by viewModel.recentlyPlayedSongs.collectAsStateWithLifecycle()
+    val homeFeedSongs by viewModel.homeFeedSongs.collectAsStateWithLifecycle()
+    val selectedTasteGenres by viewModel.selectedTasteGenres.collectAsStateWithLifecycle()
+    val personalizedForYouSongs by viewModel.personalizedForYouSongs.collectAsStateWithLifecycle()
+    val personalizedForYouPlaylists by viewModel.personalizedForYouPlaylists.collectAsStateWithLifecycle()
+    val isPersonalizingForYou by viewModel.isPersonalizingForYou.collectAsStateWithLifecycle()
+    val timeOfDayShelf by viewModel.timeOfDayShelf.collectAsStateWithLifecycle()
+    val isTimeOfDayLoading by viewModel.isTimeOfDayLoading.collectAsStateWithLifecycle()
+    val isHomeLoading by viewModel.isHomeLoading.collectAsStateWithLifecycle()
+    val loadingLazyShelves by viewModel.loadingLazyShelves.collectAsStateWithLifecycle()
+    val loadedLazyShelves by viewModel.loadedLazyShelves.collectAsStateWithLifecycle()
+    val selectedMoodFilter by viewModel.selectedMoodFilter.collectAsStateWithLifecycle()
+
+    RichHomeTabContent(
+        moodCategories = viewModel.moodCategories,
+        discoveryData = homeDiscoveryData,
+        importedPlaylists = importedPlaylists,
+        recentlyPlayedSongs = recentlyPlayedSongs,
+        homeFeedSongs = homeFeedSongs,
+        selectedTasteGenres = selectedTasteGenres,
+        personalizedForYouSongs = personalizedForYouSongs,
+        personalizedForYouPlaylists = personalizedForYouPlaylists,
+        isPersonalizingForYou = isPersonalizingForYou,
+        timeOfDayShelf = timeOfDayShelf,
+        isTimeOfDayLoading = isTimeOfDayLoading,
+        isHomeLoading = isHomeLoading,
+        loadingLazyShelves = loadingLazyShelves,
+        loadedLazyShelves = loadedLazyShelves,
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isResolvingStream = isResolvingStream,
+        selectedMoodFilter = selectedMoodFilter,
+        innerPadding = innerPadding,
+        listState = listState,
+        onRefreshDiscovery = viewModel::refreshHomeDiscovery,
+        onLoadLazyShelf = viewModel::loadLazyHomeShelf,
+        onSelectMood = viewModel::selectMoodCategory,
+        onOpenPlaylist = viewModel::openPlaylist,
+        onPlayPlaylist = { pl -> viewModel.playPlaylist(pl, shuffle = false) },
+        onPlaySong = viewModel::playSong,
+        onAddToQueue = viewModel::addToQueue,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onClearRecentlyPlayed = viewModel::clearRecentlyPlayedSongs,
+        onOpenSearchTab = { viewModel.selectBottomTab(BottomNavTab.SEARCH) },
+        onOpenArtist = viewModel::openArtistHub,
+        onOpenTasteEditor = viewModel::openTasteEditor
+    )
+}
+
+@Composable
+private fun SearchTabBridge(
+    viewModel: PlayerViewModel,
+    listState: LazyListState,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    isResolvingStream: Boolean,
+    innerPadding: PaddingValues,
+    onAddToPlaylist: (SongItem) -> Unit,
+    onClearFocus: () -> Unit
+) {
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchSuggestions by viewModel.searchSuggestions.collectAsStateWithLifecycle()
+    val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
+    val searchPlaylistResults by viewModel.searchPlaylistResults.collectAsStateWithLifecycle()
+    val searchArtistResults by viewModel.searchArtistResults.collectAsStateWithLifecycle()
+    val lastSearchedQuery by viewModel.lastSearchedQuery.collectAsStateWithLifecycle()
+    val lastSearchResults by viewModel.lastSearchResults.collectAsStateWithLifecycle()
+    val lastSearchPlaylistResults by viewModel.lastSearchPlaylistResults.collectAsStateWithLifecycle()
+    val lastSearchArtistResults by viewModel.lastSearchArtistResults.collectAsStateWithLifecycle()
+    val selectedSearchFilter by viewModel.selectedSearchFilter.collectAsStateWithLifecycle()
+    val importedPlaylists by viewModel.importedPlaylists.collectAsStateWithLifecycle()
+    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
+    val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
+    val downloadedSongIds = remember(offlineSongs) { offlineSongs.map { it.id }.toSet() }
+
+    SearchTabScreenContent(
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isResolvingStream = isResolvingStream,
+        searchQuery = searchQuery,
+        searchSuggestions = searchSuggestions,
+        searchResults = searchResults,
+        searchPlaylistResults = searchPlaylistResults,
+        searchArtistResults = searchArtistResults,
+        lastSearchedQuery = lastSearchedQuery,
+        lastSearchResults = lastSearchResults,
+        lastSearchPlaylistResults = lastSearchPlaylistResults,
+        lastSearchArtistResults = lastSearchArtistResults,
+        selectedSearchFilter = selectedSearchFilter,
+        importedPlaylists = importedPlaylists,
+        downloadedSongIds = downloadedSongIds,
+        downloadingSongIds = downloadingSongIds,
+        recentSearches = recentSearches,
+        isSearching = isSearching,
+        innerPadding = innerPadding,
+        listState = listState,
+        onQueryChange = viewModel::onSearchQueryChange,
+        onSubmitSearch = viewModel::submitSearchQuery,
+        onRecordSearchHistory = viewModel::saveSearchQueryToHistory,
+        onSelectSearchFilter = viewModel::selectSearchFilter,
+        onRemoveRecentSearch = viewModel::removeRecentSearch,
+        onClearAllRecentSearches = viewModel::clearAllRecentSearches,
+        onPlaySong = viewModel::playSong,
+        onAddToQueue = viewModel::addToQueue,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onToggleDownload = viewModel::toggleOfflineDownload,
+        onAddToPlaylist = onAddToPlaylist,
+        onOpenArtist = { artistName ->
+            onClearFocus()
+            viewModel.openArtistHub(artistName)
+        },
+        onOpenPlaylist = { playlist ->
+            onClearFocus()
+            viewModel.saveSearchQueryToHistory(searchQuery)
+            viewModel.openPlaylist(playlist)
+        },
+        onPlayPlaylist = { playlist ->
+            onClearFocus()
+            viewModel.saveSearchQueryToHistory(searchQuery)
+            viewModel.playPlaylist(playlist, shuffle = false)
+        },
+        onToggleFavoritePlaylist = viewModel::toggleFavoritePlaylist,
+        onClearFocus = onClearFocus
+    )
+}
+
+@Composable
+private fun LibraryTabBridge(
+    viewModel: PlayerViewModel,
+    listState: LazyListState,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    isResolvingStream: Boolean,
+    innerPadding: PaddingValues,
+    onAddToPlaylist: (SongItem) -> Unit,
+    onOpenCreatePlaylistDialog: () -> Unit,
+    onOpenEchoicReplay: () -> Unit,
+    onClearFocus: () -> Unit
+) {
+    val favoriteSongs by viewModel.favoriteSongs.collectAsStateWithLifecycle()
+    val listeningStats by viewModel.listeningStats.collectAsStateWithLifecycle()
+    val followedArtists by viewModel.followedArtists.collectAsStateWithLifecycle()
+    val smartAutoPlaylists by viewModel.smartAutoPlaylists.collectAsStateWithLifecycle()
+    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
+    val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
+    val batchDownloadProgress by viewModel.batchDownloadProgress.collectAsStateWithLifecycle()
+    val importedPlaylists by viewModel.importedPlaylists.collectAsStateWithLifecycle()
+    val pinnedPlaylistIds by viewModel.pinnedPlaylistIds.collectAsStateWithLifecycle()
+    val isImportingPlaylist by viewModel.isImportingPlaylist.collectAsStateWithLifecycle()
+    val syncingPlaylistIds by viewModel.syncingPlaylistIds.collectAsStateWithLifecycle()
+    val downloadedSongIds = remember(offlineSongs) { offlineSongs.map { it.id }.toSet() }
+
+    LibraryTabScreenContent(
+        favoriteSongs = favoriteSongs,
+        listeningStats = listeningStats,
+        followedArtists = followedArtists,
+        smartAutoPlaylists = smartAutoPlaylists,
+        downloadedSongIds = downloadedSongIds,
+        downloadingSongIds = downloadingSongIds,
+        batchDownloadProgress = batchDownloadProgress,
+        importedPlaylists = importedPlaylists,
+        pinnedPlaylistIds = pinnedPlaylistIds,
+        isImportingPlaylist = isImportingPlaylist,
+        syncingPlaylistIds = syncingPlaylistIds,
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isResolvingStream = isResolvingStream,
+        innerPadding = innerPadding,
+        listState = listState,
+        onPlaySong = { song, list -> viewModel.playSong(song, list) },
+        onToggleFavorite = viewModel::toggleFavorite,
+        onAddToQueue = viewModel::addToQueue,
+        onToggleDownload = viewModel::toggleOfflineDownload,
+        onDownloadAllLiked = {
+            viewModel.downloadEntireCollection("Liked Songs", favoriteSongs)
+        },
+        onAddToPlaylist = onAddToPlaylist,
+        onOpenArtist = viewModel::openArtistHub,
+        onOpenCreatePlaylistDialog = onOpenCreatePlaylistDialog,
+        onImportPlaylistUrl = { rawUrl, onDone ->
+            onClearFocus()
+            viewModel.importPlaylistFromLink(rawUrl, onDone)
+        },
+        onOpenPlaylist = viewModel::openPlaylist,
+        onPlayPlaylist = { pl -> viewModel.playPlaylist(pl, shuffle = false) },
+        onTogglePinPlaylist = viewModel::togglePinPlaylist,
+        onSyncPlaylist = viewModel::syncPlaylist,
+        onRemoveImportedPlaylist = viewModel::removeImportedPlaylist,
+        onOpenEchoicReplay = onOpenEchoicReplay,
+        onDiscoverMusicClick = { viewModel.selectBottomTab(BottomNavTab.SEARCH) }
+    )
+}
+
+@Composable
+private fun DownloadsTabBridge(
+    viewModel: PlayerViewModel,
+    listState: LazyListState,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    isResolvingStream: Boolean,
+    innerPadding: PaddingValues,
+    onAddToPlaylist: (SongItem) -> Unit,
+    onClearFocus: () -> Unit
+) {
+    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
+    val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
+    val batchDownloadProgress by viewModel.batchDownloadProgress.collectAsStateWithLifecycle()
+
+    DownloadsTabScreenContent(
+        offlineSongs = offlineSongs,
+        downloadingSongIds = downloadingSongIds,
+        batchDownloadProgress = batchDownloadProgress,
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isResolvingStream = isResolvingStream,
+        innerPadding = innerPadding,
+        listState = listState,
+        onPlaySong = { song, list -> viewModel.playSong(song, list) },
+        onToggleFavorite = viewModel::toggleFavorite,
+        onAddToQueue = viewModel::addToQueue,
+        onToggleDownload = viewModel::toggleOfflineDownload,
+        onCancelBatchDownload = viewModel::cancelBatchDownload,
+        onClearAllDownloads = viewModel::clearAllOfflineDownloads,
+        onAddToPlaylist = onAddToPlaylist,
+        onOpenArtist = viewModel::openArtistHub,
+        onDiscoverMusicClick = { viewModel.selectBottomTab(BottomNavTab.SEARCH) },
+        onClearFocus = onClearFocus
+    )
+}
+
+@Composable
+private fun SettingsTabBridge(
+    viewModel: PlayerViewModel,
+    listState: LazyListState,
+    innerPadding: PaddingValues
+) {
+    val equalizerState by viewModel.equalizerState.collectAsStateWithLifecycle()
+    val themeState by viewModel.themeState.collectAsStateWithLifecycle()
+    val audioQualitySettings by viewModel.audioQualitySettings.collectAsStateWithLifecycle()
+    val selectedTasteGenres by viewModel.selectedTasteGenres.collectAsStateWithLifecycle()
+
+    StudioEqualizerConsole(
+        equalizerState = equalizerState,
+        innerPadding = innerPadding,
+        onSetEqEnabled = viewModel::setEqualizerEnabled,
+        onSetBandLevel = viewModel::setEqualizerBandLevel,
+        onSetBassBoost = viewModel::setBassBoostStrength,
+        onApplyPreset = viewModel::applyEqualizerPreset,
+        onSetSpeed = viewModel::setPlaybackSpeed,
+        onSetPitch = viewModel::setPlaybackPitch,
+        themeState = themeState,
+        onSelectThemePreset = viewModel::selectThemePreset,
+        onSetAmoledPureBlack = viewModel::setAmoledPureBlack,
+        onSetDynamicArtworkTint = viewModel::setDynamicArtworkTint,
+        audioQualitySettings = audioQualitySettings,
+        onSelectStreamingQualityMode = viewModel::setStreamingQualityMode,
+        selectedTasteGenres = selectedTasteGenres,
+        onOpenTasteEditor = viewModel::openTasteEditor,
+        listState = listState
+    )
+}
+
+@Composable
+private fun PlaylistDetailOverlayBridge(
+    viewModel: PlayerViewModel,
+    activePlaylist: PlaylistItem,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    isResolvingStream: Boolean,
+    innerPadding: PaddingValues
+) {
+    val selectedPlaylistTracks by viewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
+    val isPlaylistTracksLoading by viewModel.isPlaylistTracksLoading.collectAsStateWithLifecycle()
+    val hasMorePlaylistTracks by viewModel.hasMorePlaylistTracks.collectAsStateWithLifecycle()
+    val isPlaylistLoadingMore by viewModel.isPlaylistLoadingMore.collectAsStateWithLifecycle()
+    val isSyncingPlaylist by viewModel.isSyncingPlaylist.collectAsStateWithLifecycle()
+    val importedPlaylists by viewModel.importedPlaylists.collectAsStateWithLifecycle()
+    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
+    val batchDownloadProgress by viewModel.batchDownloadProgress.collectAsStateWithLifecycle()
+    val downloadedSongIds = remember(offlineSongs) { offlineSongs.map { it.id }.toSet() }
+
+    val isPlaylistSaved = remember(
+        importedPlaylists,
+        activePlaylist.id,
+        activePlaylist.remotePlaylistId,
+        activePlaylist.sourcePlatform
+    ) {
+        importedPlaylists.any {
+            it.id == activePlaylist.id ||
+                (it.remotePlaylistId.isNotBlank() &&
+                    it.remotePlaylistId == activePlaylist.remotePlaylistId &&
+                    it.sourcePlatform.equals(activePlaylist.sourcePlatform, ignoreCase = true))
+        }
+    }
+    val canRenamePlaylist = activePlaylist.id.startsWith("custom_")
+
+    PlaylistDetailScreen(
+        playlist = activePlaylist,
+        tracks = selectedPlaylistTracks,
+        downloadedSongIds = downloadedSongIds,
+        batchDownloadProgress = batchDownloadProgress,
+        isLoadingTracks = isPlaylistTracksLoading,
+        hasMoreTracks = hasMorePlaylistTracks,
+        isLoadingMoreTracks = isPlaylistLoadingMore,
+        isSyncingPlaylist = isSyncingPlaylist,
+        isPlaylistFavorite = isPlaylistSaved,
+        canEditTracks = isPlaylistSaved,
+        canRenamePlaylist = canRenamePlaylist,
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isResolvingStream = isResolvingStream,
+        innerPadding = innerPadding,
+        onBack = viewModel::closePlaylistDetail,
+        onPlayAll = { viewModel.playPlaylist(activePlaylist, shuffle = false) },
+        onShufflePlay = { viewModel.playPlaylist(activePlaylist, shuffle = true) },
+        onDownloadAll = {
+            viewModel.downloadEntireCollection(activePlaylist.title, selectedPlaylistTracks)
+        },
+        onCancelBatchDownload = viewModel::cancelBatchDownload,
+        onLoadMoreTracks = viewModel::loadNextPlaylistPage,
+        onSyncPlaylist = viewModel::syncSelectedPlaylist,
+        onToggleFavoritePlaylist = { viewModel.toggleFavoritePlaylist(activePlaylist) },
+        onRenamePlaylist = { newTitle, newSubtitle ->
+            viewModel.renamePlaylist(activePlaylist.id, newTitle, newSubtitle)
+        },
+        onRemoveTrack = { song ->
+            viewModel.removeTrackFromPlaylist(activePlaylist.id, song.id)
+        },
+        onMoveTrack = { fromIdx, toIdx ->
+            viewModel.moveTrackInPlaylist(activePlaylist.id, fromIdx, toIdx)
+        },
+        onPlaySong = { song ->
+            viewModel.playSong(song, selectedPlaylistTracks)
+        },
+        onToggleFavorite = viewModel::toggleFavorite,
+        onAddToQueue = viewModel::addToQueue,
+        onOpenArtist = viewModel::openArtistHub
+    )
+}
+
+@Composable
+private fun ArtistHubOverlayBridge(
+    viewModel: PlayerViewModel,
+    activeArtist: ArtistProfileData,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    isResolvingStream: Boolean,
+    innerPadding: PaddingValues,
+    onAddToPlaylist: (SongItem) -> Unit
+) {
+    val isArtistLoading by viewModel.isArtistLoading.collectAsStateWithLifecycle()
+    val followedArtists by viewModel.followedArtists.collectAsStateWithLifecycle()
+    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
+    val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
+    val downloadedSongIds = remember(offlineSongs) { offlineSongs.map { it.id }.toSet() }
+    val isFollowing = remember(followedArtists, activeArtist.name) {
+        followedArtists.any { it.name.equals(activeArtist.name, ignoreCase = true) }
+    }
+
+    ArtistHubScreen(
+        artistProfile = activeArtist,
+        isLoading = isArtistLoading,
+        isFollowing = isFollowing,
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isResolvingStream = isResolvingStream,
+        downloadedSongIds = downloadedSongIds,
+        downloadingSongIds = downloadingSongIds,
+        innerPadding = innerPadding,
+        onBack = viewModel::closeArtistHub,
+        onPlayAll = { viewModel.playArtistTopSongs(shuffle = false) },
+        onShufflePlay = { viewModel.playArtistTopSongs(shuffle = true) },
+        onStartArtistRadio = { viewModel.startArtistRadio(activeArtist) },
+        onToggleFollow = {
+            viewModel.toggleFollowArtist(activeArtist.name, activeArtist.artworkUrl)
+        },
+        onOpenAlbum = { album -> viewModel.openAlbumDetail(album) },
+        onPlaySong = { song ->
+            viewModel.playSong(song, activeArtist.topSongs)
+        },
+        onAddToQueue = viewModel::addToQueue,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onToggleDownload = viewModel::toggleOfflineDownload,
+        onAddToPlaylist = onAddToPlaylist,
+        onSelectSimilarArtist = { similarName ->
+            viewModel.openArtistHub(similarName, pushCurrentToBackStack = true)
+        }
+    )
+}
+
+@Composable
+private fun AlbumDetailOverlayBridge(
+    viewModel: PlayerViewModel,
+    activeAlbum: AlbumDetailData,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    isResolvingStream: Boolean,
+    innerPadding: PaddingValues,
+    onAddToPlaylist: (SongItem) -> Unit
+) {
+    val isAlbumLoading by viewModel.isAlbumLoading.collectAsStateWithLifecycle()
+    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
+    val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
+    val batchDownloadProgress by viewModel.batchDownloadProgress.collectAsStateWithLifecycle()
+    val downloadedSongIds = remember(offlineSongs) { offlineSongs.map { it.id }.toSet() }
+
+    AlbumDetailScreen(
+        albumDetail = activeAlbum,
+        isLoading = isAlbumLoading,
+        downloadedSongIds = downloadedSongIds,
+        downloadingSongIds = downloadingSongIds,
+        batchDownloadProgress = batchDownloadProgress,
+        currentTrackId = currentTrackId,
+        isPlaying = isPlaying,
+        isResolvingStream = isResolvingStream,
+        innerPadding = innerPadding,
+        onBack = viewModel::closeAlbumDetail,
+        onPlayAlbum = { viewModel.playAlbum(shuffle = false) },
+        onShuffleAlbum = { viewModel.playAlbum(shuffle = true) },
+        onDownloadAlbum = {
+            viewModel.downloadEntireCollection(activeAlbum.title, activeAlbum.tracks)
+        },
+        onOpenArtist = { artistName ->
+            viewModel.closeAlbumDetail()
+            viewModel.openArtistHub(artistName)
+        },
+        onPlaySong = { song ->
+            viewModel.playSong(song, activeAlbum.tracks)
+        },
+        onAddToQueue = viewModel::addToQueue,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onToggleDownload = viewModel::toggleOfflineDownload,
+        onAddToPlaylist = onAddToPlaylist
+    )
+}
+
+@Composable
+private fun TasteOnboardingOverlayBridge(
+    viewModel: PlayerViewModel,
+    hasCompletedOnboarding: Boolean,
+    isEditingTaste: Boolean
+) {
+    val onboardingArtists by viewModel.onboardingArtists.collectAsStateWithLifecycle()
+    val onboardingArtistSearchQuery by viewModel.onboardingArtistSearchQuery.collectAsStateWithLifecycle()
+    val onboardingArtistSearchResults by viewModel.onboardingArtistSearchResults.collectAsStateWithLifecycle()
+    val isSearchingOnboardingArtists by viewModel.isSearchingOnboardingArtists.collectAsStateWithLifecycle()
+    val selectedTasteGenres by viewModel.selectedTasteGenres.collectAsStateWithLifecycle()
+    val selectedTasteArtistNames by viewModel.selectedTasteArtistNames.collectAsStateWithLifecycle()
+
+    TasteOnboardingScreen(
+        genres = viewModel.onboardingGenres,
+        artists = onboardingArtists,
+        artistSearchQuery = onboardingArtistSearchQuery,
+        artistSearchResults = onboardingArtistSearchResults,
+        isSearchingArtists = isSearchingOnboardingArtists,
+        onArtistSearchQueryChange = viewModel::onOnboardingArtistSearchQueryChange,
+        onCompleteOnboarding = viewModel::completeOnboarding,
+        initialGenreTitles = selectedTasteGenres,
+        initialArtistNames = selectedTasteArtistNames,
+        isEditMode = hasCompletedOnboarding && isEditingTaste,
+        onDismissEdit = viewModel::dismissTasteEditor,
+        modifier = Modifier.fillMaxSize()
+    )
 }
 
 /**
@@ -906,7 +1093,7 @@ private fun MiniPlayerStateBridge(
 }
 
 /**
- * Isolates ExpandedPlayerSheet high-frequency state collection (progressMs, lyrics, queue)
+ * Isolates ExpandedPlayerSheet high-frequency state collection (progressMs, lyrics, queue, EQ)
  * so these flows are only collected while the full-screen player sheet is visible.
  */
 @Composable
@@ -914,12 +1101,6 @@ private fun ExpandedPlayerStateBridge(
     viewModel: PlayerViewModel,
     activeSong: SongItem,
     isPlaying: Boolean,
-    isDownloaded: Boolean,
-    isDownloading: Boolean,
-    sleepTimerState: SleepTimerState,
-    playbackSpeed: Float,
-    playbackPitch: Float,
-    equalizerState: EqualizerState,
     onOpenAddToPlaylist: (SongItem) -> Unit
 ) {
     val progressState = viewModel.progressMs.collectAsStateWithLifecycle()
@@ -933,6 +1114,16 @@ private fun ExpandedPlayerStateBridge(
     val isKaraokeModeEnabled by viewModel.isKaraokeModeEnabled.collectAsStateWithLifecycle()
     val autoQueuedSongIds by viewModel.autoQueuedSongIds.collectAsStateWithLifecycle()
     val isRefillingAutoQueue by viewModel.isRefillingAutoQueue.collectAsStateWithLifecycle()
+    val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val playbackPitch by viewModel.playbackPitch.collectAsStateWithLifecycle()
+    val equalizerState by viewModel.equalizerState.collectAsStateWithLifecycle()
+    val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
+    val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
+    val isDownloaded = remember(offlineSongs, activeSong.id) {
+        offlineSongs.any { it.id == activeSong.id }
+    }
+    val isDownloading = downloadingSongIds.contains(activeSong.id)
 
     ExpandedPlayerSheet(
         currentTrack = activeSong,
@@ -1122,6 +1313,7 @@ private fun RichHomeTabContent(
     isResolvingStream: Boolean,
     selectedMoodFilter: String?,
     innerPadding: PaddingValues,
+    listState: LazyListState = rememberLazyListState(),
     onRefreshDiscovery: () -> Unit,
     onLoadLazyShelf: (LazyPlatformShelfKey) -> Unit,
     onSelectMood: (String?) -> Unit,
@@ -1246,10 +1438,12 @@ private fun RichHomeTabContent(
             }
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .widthIn(max = 720.dp)
+                .align(Alignment.TopCenter)
+                .padding(innerPadding)
                 .testTag("home_lazy_column"),
             contentPadding = PaddingValues(
                 top = 12.dp,
@@ -1303,11 +1497,14 @@ private fun RichHomeTabContent(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SoftTonalCircleIconButton(
                                 icon = Icons.Outlined.Refresh,
-                                contentDescription = "Refresh Live Playlists",
+                                contentDescription = if (isHomeLoading) "Refreshing live playlists" else "Refresh live playlists",
                                 onClick = onRefreshDiscovery,
                                 size = 40.dp,
                                 iconSize = 19.dp,
+                                isActive = isHomeLoading,
+                                activeTint = ElectricMint,
                                 inactiveTint = MutedSlate,
+                                enabled = !isHomeLoading,
                                 modifier = Modifier.testTag("home_refresh_button")
                             )
 
@@ -1354,6 +1551,70 @@ private fun RichHomeTabContent(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MutedSlate
                             )
+                        }
+                    }
+                }
+            } else if (!isHomeLoading &&
+                allPlaylists.isEmpty() &&
+                topChartsSongs.isEmpty() &&
+                personalizedForYouSongs.isEmpty() &&
+                recentlyPlayedSongs.isEmpty()
+            ) {
+                item(key = "home_offline_empty_state", contentType = "empty_state") {
+                    Surface(
+                        color = CarbonSurface,
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(0.5.dp, SubtleBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("home_offline_recovery_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Couldn't load live discovery",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = AlabasterWhite,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Check your internet connection and retry, or search directly.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedSlate,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = onRefreshDiscovery,
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricMint,
+                                    contentColor = ThemeOnPrimary
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("home_retry_discovery_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Retry",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
                         }
                     }
                 }
@@ -1793,9 +2054,7 @@ private fun RichHomeTabContent(
                         onAddToQueueClick = { onAddToQueue(song) },
                         onToggleFavoriteClick = { onToggleFavorite(song) },
                         onOpenArtistClick = { onOpenArtist(song.artist) },
-                        modifier = Modifier
-                            .padding(horizontal = 16.dp)
-                            .staggeredMountReveal(index = index)
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
             }
@@ -1937,18 +2196,20 @@ private fun PlaylistDetailScreen(
                             )
                         }
 
-                        SoftTonalCircleIconButton(
-                            icon = Icons.Outlined.Refresh,
-                            contentDescription = "Sync Playlist from ${playlist.sourcePlatform}",
-                            onClick = onSyncPlaylist,
-                            size = 42.dp,
-                            iconSize = 19.dp,
-                            isActive = isSyncingPlaylist,
-                            activeTint = CyberCyan,
-                            inactiveTint = AlabasterWhite,
-                            containerColor = CarbonSurface,
-                            modifier = Modifier.testTag("playlist_detail_sync_button")
-                        )
+                        if (!playlist.id.startsWith("custom_")) {
+                            SoftTonalCircleIconButton(
+                                icon = Icons.Outlined.Refresh,
+                                contentDescription = "Sync Playlist from ${playlist.sourcePlatform}",
+                                onClick = onSyncPlaylist,
+                                size = 42.dp,
+                                iconSize = 19.dp,
+                                isActive = isSyncingPlaylist,
+                                activeTint = CyberCyan,
+                                inactiveTint = AlabasterWhite,
+                                containerColor = CarbonSurface,
+                                modifier = Modifier.testTag("playlist_detail_sync_button")
+                            )
+                        }
 
                         AnimatedFavoriteButton(
                             isFavorite = isPlaylistFavorite,
@@ -3866,6 +4127,7 @@ private fun SectionHeaderRow(
                         color = CarbonSurface,
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .border(0.75.dp, ElectricMint.copy(alpha = 0.5f), RoundedCornerShape(50))
                             .clickable(onClick = onActionClick)
@@ -4284,11 +4546,9 @@ private fun TopChartSongRow(
     }
     val rankText = if (rank < 10) "0$rank" else "$rank"
 
-    val rowInteraction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .tactileSquashPress(rowInteraction, pressedScaleX = 1.01f, pressedScaleY = 0.97f)
             .clip(RoundedCornerShape(16.dp))
             .background(if (isCurrentTrack) CarbonElevated else CarbonSurface)
             .border(
@@ -4296,11 +4556,7 @@ private fun TopChartSongRow(
                 color = if (isCurrentTrack) ElectricMint.copy(alpha = 0.5f) else SubtleBorder.copy(alpha = 0.5f),
                 shape = RoundedCornerShape(16.dp)
             )
-            .clickable(
-                interactionSource = rowInteraction,
-                indication = null,
-                onClick = onPlayClick
-            )
+            .clickable(onClick = onPlayClick)
             .padding(horizontal = 12.dp, vertical = 9.dp)
             .testTag("chart_row_${song.id}"),
         verticalAlignment = Alignment.CenterVertically
@@ -4541,6 +4797,7 @@ private fun SearchTabScreenContent(
     recentSearches: List<String>,
     isSearching: Boolean,
     innerPadding: PaddingValues,
+    listState: LazyListState = rememberLazyListState(),
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
     onRecordSearchHistory: (String) -> Unit,
@@ -4599,6 +4856,15 @@ private fun SearchTabScreenContent(
     val filteredSongResults = remember(activeSongsSource, selectedSearchFilter) {
         when (selectedSearchFilter) {
             SearchFilterType.ARTISTS, SearchFilterType.PLAYLISTS, SearchFilterType.SPOTIFY -> emptyList()
+            SearchFilterType.YOUTUBE_MUSIC -> activeSongsSource.filter {
+                !it.id.startsWith("saavn_") &&
+                    !it.id.startsWith("deezer_") &&
+                    !it.id.startsWith("itunes_") &&
+                    !it.id.startsWith("spotify_") &&
+                    !it.id.startsWith("amazon_")
+            }
+            SearchFilterType.JIOSAAVN -> activeSongsSource.filter { it.id.startsWith("saavn_") }
+            SearchFilterType.DEEZER -> activeSongsSource.filter { it.id.startsWith("deezer_") }
             else -> activeSongsSource
         }
     }
@@ -4648,18 +4914,21 @@ private fun SearchTabScreenContent(
         }
     }
 
-    val searchListState = rememberLazyListState()
-
-    LazyColumn(
-        state = searchListState,
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(innerPadding)
-            .widthIn(max = 680.dp)
-            .testTag("search_tab_lazy_column"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .align(Alignment.TopCenter)
+                .testTag("search_tab_lazy_column"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         item(key = "search_tab_bar", contentType = "search_bar") {
             VoiceEnabledSearchBar(
                 searchQuery = searchQuery,
@@ -4801,18 +5070,20 @@ private fun SearchTabScreenContent(
                             )
                         }
 
-                        Text(
-                            text = "Clear All",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MutedSlate,
+                        TextButton(
+                            onClick = onClearAllRecentSearches,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable(onClick = onClearAllRecentSearches)
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("clear_all_recent_searches_button")
-                        )
+                        ) {
+                            Text(
+                                text = "Clear All",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MutedSlate
+                            )
+                        }
                     }
                 }
 
@@ -4868,6 +5139,105 @@ private fun SearchTabScreenContent(
                             color = MutedSlate,
                             textAlign = TextAlign.Center
                         )
+                    }
+                }
+            }
+        }
+
+        // Active Searching & Empty-Result Recovery States
+        if (!isHistoryIdleView &&
+            filteredArtistResults.isEmpty() &&
+            filteredSongResults.isEmpty() &&
+            filteredPlaylistResults.isEmpty()
+        ) {
+            if (isSearching) {
+                item(key = "search_loading_results_state", contentType = "loading_state") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 44.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = ElectricMint,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Text(
+                                text = "Searching catalogs...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MutedSlate
+                            )
+                        }
+                    }
+                }
+            } else {
+                item(key = "search_no_results_state", contentType = "empty_state") {
+                    Surface(
+                        color = CarbonSurface,
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(0.5.dp, SubtleBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_no_results_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MutedSlate,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = "No matches for \"$activeQuery\"",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = AlabasterWhite,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = if (selectedSearchFilter != SearchFilterType.ALL) {
+                                    "Try switching back to All sources or refining your search."
+                                } else {
+                                    "Try another song title, artist name, or playlist keyword."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedSlate,
+                                textAlign = TextAlign.Center
+                            )
+                            if (selectedSearchFilter != SearchFilterType.ALL) {
+                                OutlinedButton(
+                                    onClick = { onSelectSearchFilter(SearchFilterType.ALL) },
+                                    shape = RoundedCornerShape(50),
+                                    border = BorderStroke(0.75.dp, SubtleBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = CarbonElevated,
+                                        contentColor = ElectricMint
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("search_reset_filter_button")
+                                ) {
+                                    Text(
+                                        text = "Show All Sources",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4964,9 +5334,9 @@ private fun SearchTabScreenContent(
                                 "Popular & Regional Hits"
                             }
                         } else if (lastSearchedQuery.isNotBlank()) {
-                            "Recently Searched Songs • \"$lastSearchedQuery\""
+                            "Last Searched Songs • \"$lastSearchedQuery\""
                         } else {
-                            "Recently Searched Songs"
+                            "Last Searched Songs"
                         },
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Bold
@@ -5003,8 +5373,7 @@ private fun SearchTabScreenContent(
                         onToggleFavoriteClick = { onToggleFavorite(song) },
                         onToggleDownloadClick = { onToggleDownload(song) },
                         onAddToPlaylistClick = { onAddToPlaylist(song) },
-                        onOpenArtistClick = { onOpenArtist(song.artist) },
-                        modifier = Modifier.staggeredMountReveal(index = index)
+                        onOpenArtistClick = { onOpenArtist(song.artist) }
                     )
                 }
             }
@@ -5067,6 +5436,7 @@ private fun SearchTabScreenContent(
                     onToggleFavoriteClick = { onToggleFavoritePlaylist(playlist) }
                 )
             }
+        }
         }
     }
 }
@@ -5804,1644 +6174,5 @@ private fun SearchPlaylistRowCard(
         }
     }
 }
-
-/**
- * Redesigned Editorial Library Screen:
- * - Clean editorial header with compact + New & Import Link triggers
- * - Quick filter pills (All, Playlists, Liked Songs, Artists, Smart Mixes)
- * - Compact editorial Listening Snapshot strip
- * - Container-light circular artists, wide smart mixes, sleek playlist & liked track feeds
- */
-@Composable
-private fun LibraryTabScreenContent(
-    favoriteSongs: List<SongItem>,
-    listeningStats: ListeningStatsData,
-    followedArtists: List<RelatedArtistItem>,
-    smartAutoPlaylists: List<PlaylistItem>,
-    downloadedSongIds: Set<String>,
-    downloadingSongIds: Set<String>,
-    batchDownloadProgress: BatchDownloadProgress?,
-    importedPlaylists: List<PlaylistItem>,
-    isImportingPlaylist: Boolean,
-    currentTrackId: String?,
-    isPlaying: Boolean,
-    isResolvingStream: Boolean,
-    innerPadding: PaddingValues,
-    onPlaySong: (SongItem, List<SongItem>) -> Unit,
-    onToggleFavorite: (SongItem) -> Unit,
-    onAddToQueue: (SongItem) -> Unit,
-    onToggleDownload: (SongItem) -> Unit,
-    onDownloadAllLiked: () -> Unit,
-    onAddToPlaylist: (SongItem) -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onOpenCreatePlaylistDialog: () -> Unit,
-    onImportPlaylistUrl: (String, () -> Unit) -> Unit,
-    onOpenPlaylist: (PlaylistItem) -> Unit,
-    onPlayPlaylist: (PlaylistItem) -> Unit,
-    onRemoveImportedPlaylist: (String) -> Unit,
-    onOpenEchoicReplay: () -> Unit
-) {
-    var playlistLinkInput by remember { mutableStateOf("") }
-    var isImporterExpanded by remember { mutableStateOf(false) }
-    var selectedFilter by remember { mutableStateOf(LibraryFilterCategory.ALL) }
-    var likedSortOrder by remember { mutableStateOf(TrackSortOrder.DEFAULT) }
-    val sortedFavoriteSongs = remember(favoriteSongs, likedSortOrder, downloadedSongIds) {
-        sortTracksByOrder(favoriteSongs, likedSortOrder, downloadedSongIds)
-    }
-    val clipboardManager = LocalClipboardManager.current
-    val libraryListState = rememberLazyListState()
-
-    LazyColumn(
-        state = libraryListState,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            .widthIn(max = 680.dp)
-            .testTag("library_tab_lazy_column"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // 1. Clean Editorial Header + Compact Action Triggers + Expandable URL Importer
-        item(key = "library_editorial_header", contentType = "library_header") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("library_import_playlist_card"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Your Library",
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = AlabasterWhite,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${importedPlaylists.size} playlists · ${favoriteSongs.size} liked · ${followedArtists.size} artists",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily
-                            ),
-                            color = MutedSlate,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            color = if (isImporterExpanded) ElectricMint.copy(alpha = 0.16f) else CarbonSurface,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { isImporterExpanded = !isImporterExpanded }
-                                .testTag("library_toggle_import_bar_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Link,
-                                    contentDescription = "Import playlist URL",
-                                    tint = ElectricMint,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Import",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = if (isImporterExpanded) ElectricMint else AlabasterWhite,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = ElectricMint,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { onOpenCreatePlaylistDialog() }
-                                .testTag("library_create_custom_playlist_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = "New playlist",
-                                    tint = ThemeOnPrimary,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Text(
-                                    text = "New",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    color = ThemeOnPrimary,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Expandable Drawer for Pasting Playlist Links
-                AnimatedVisibility(
-                    visible = isImporterExpanded || isImportingPlaylist,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Surface(
-                        color = CarbonSurface,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = 0.75.dp,
-                                color = ElectricMint.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(18.dp)
-                            )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Paste a public Spotify, YouTube Music, JioSaavn, or Deezer playlist URL",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedSlate
-                            )
-
-                            OutlinedTextField(
-                                value = playlistLinkInput,
-                                onValueChange = { playlistLinkInput = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("library_playlist_link_input"),
-                                placeholder = {
-                                    Text(
-                                        text = "https://open.spotify.com/playlist/...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MutedSlate.copy(alpha = 0.7f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = CarbonElevated,
-                                    unfocusedContainerColor = CarbonElevated,
-                                    focusedBorderColor = ElectricMint,
-                                    unfocusedBorderColor = SubtleBorder,
-                                    focusedTextColor = AlabasterWhite,
-                                    unfocusedTextColor = AlabasterWhite,
-                                    cursorColor = ElectricMint
-                                ),
-                                trailingIcon = {
-                                    if (playlistLinkInput.isNotBlank()) {
-                                        SoftTonalCircleIconButton(
-                                            icon = Icons.Outlined.Clear,
-                                            contentDescription = "Clear link",
-                                            onClick = { playlistLinkInput = "" },
-                                            size = 32.dp,
-                                            iconSize = 16.dp,
-                                            containerColor = Color.Transparent
-                                        )
-                                    } else {
-                                        SoftTonalCircleIconButton(
-                                            icon = Icons.Outlined.ContentPaste,
-                                            contentDescription = "Paste link from clipboard",
-                                            onClick = {
-                                                val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
-                                                if (clipText.isNotBlank()) {
-                                                    playlistLinkInput = clipText
-                                                }
-                                            },
-                                            size = 34.dp,
-                                            iconSize = 17.dp,
-                                            inactiveTint = ElectricMint,
-                                            containerColor = CarbonElevated,
-                                            modifier = Modifier.testTag("library_paste_link_button")
-                                        )
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        if (playlistLinkInput.isNotBlank() && !isImportingPlaylist) {
-                                            onImportPlaylistUrl(playlistLinkInput) {
-                                                playlistLinkInput = ""
-                                                isImporterExpanded = false
-                                            }
-                                        }
-                                    }
-                                )
-                            )
-
-                            Button(
-                                onClick = {
-                                    onImportPlaylistUrl(playlistLinkInput) {
-                                        playlistLinkInput = ""
-                                        isImporterExpanded = false
-                                    }
-                                },
-                                enabled = playlistLinkInput.isNotBlank() && !isImportingPlaylist,
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElectricMint,
-                                    contentColor = ThemeOnPrimary,
-                                    disabledContainerColor = CarbonElevated,
-                                    disabledContentColor = MutedSlate
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .testTag("library_import_playlist_button")
-                            ) {
-                                if (isImportingPlaylist) {
-                                    CircularProgressIndicator(
-                                        color = ThemeOnPrimary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Importing Playlist...",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Add Playlist to Library",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Quick Filter Pills Row (All, Playlists, Liked Songs, Artists, Smart Mixes)
-        item(key = "library_quick_filter_pills", contentType = "library_filter_pills") {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("library_quick_filter_pills")
-            ) {
-                items(
-                    items = LibraryFilterCategory.entries,
-                    key = { "lib_filter_${it.name}" }
-                ) { category ->
-                    val isSelected = selectedFilter == category
-                    val countSuffix = when (category) {
-                        LibraryFilterCategory.ALL -> ""
-                        LibraryFilterCategory.PLAYLISTS -> if (importedPlaylists.isNotEmpty()) " · ${importedPlaylists.size}" else ""
-                        LibraryFilterCategory.LIKED -> if (favoriteSongs.isNotEmpty()) " · ${favoriteSongs.size}" else ""
-                        LibraryFilterCategory.ARTISTS -> if (followedArtists.isNotEmpty()) " · ${followedArtists.size}" else ""
-                        LibraryFilterCategory.MIXES -> if (smartAutoPlaylists.isNotEmpty()) " · ${smartAutoPlaylists.size}" else ""
-                    }
-                    Surface(
-                        color = if (isSelected) ElectricMint else CarbonSurface,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { selectedFilter = category }
-                            .testTag("library_filter_${category.name.lowercase()}")
-                    ) {
-                        Text(
-                            text = "${category.label}$countSuffix",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
-                            ),
-                            color = if (isSelected) ThemeOnPrimary else AlabasterWhite.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Modular Editorial Listening Snapshot + Shareable Echoic Replay Entry Card
-        if (selectedFilter == LibraryFilterCategory.ALL) {
-            item(key = "library_listening_stats_recap", contentType = "listening_stats_card") {
-                ListeningSnapshotCard(
-                    listeningStats = listeningStats,
-                    onOpenArtist = onOpenArtist,
-                    onPlayTopSong = { top -> onPlaySong(top, listOf(top)) },
-                    onOpenEchoicReplay = onOpenEchoicReplay
-                )
-            }
-        }
-
-        // 4. Favorite Artists Section
-        val showArtistsSection = (selectedFilter == LibraryFilterCategory.ALL && followedArtists.isNotEmpty()) ||
-            selectedFilter == LibraryFilterCategory.ARTISTS
-        if (showArtistsSection) {
-            item(key = "library_artists_header", contentType = "section_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Favorite Artists",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = AlabasterWhite
-                    )
-                    if (followedArtists.isNotEmpty()) {
-                        Text(
-                            text = "${followedArtists.size} followed",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily
-                            ),
-                            color = ElectricMint
-                        )
-                    }
-                }
-            }
-
-            if (followedArtists.isEmpty()) {
-                item(key = "library_empty_artists", contentType = "empty_state") {
-                    Text(
-                        text = "Follow artists from Search or Artist Hubs to build your circle here.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSlate,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                }
-            } else if (selectedFilter == LibraryFilterCategory.ALL) {
-                item(key = "library_followed_artists_row", contentType = "followed_artists_section") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.testTag("library_favorite_artists_row")
-                    ) {
-                        items(
-                            items = followedArtists,
-                            key = { "fav_artist_${it.name}" }
-                        ) { artist ->
-                            Column(
-                                modifier = Modifier
-                                    .width(76.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onOpenArtist(artist.name) }
-                                    .padding(vertical = 4.dp)
-                                    .testTag("library_favorite_artist_${artist.name}"),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(66.dp)
-                                        .clip(CircleShape)
-                                        .background(CarbonSurface)
-                                        .border(1.dp, ElectricMint.copy(alpha = 0.55f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (artist.artworkUrl.isNotBlank()) {
-                                        OptimizedArtworkImage(
-                                            artworkUrl = artist.artworkUrl,
-                                            contentDescription = artist.name,
-                                            targetSizeDp = 66.dp,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(CircleShape)
-                                        )
-                                    } else {
-                                        Text(
-                                            text = artist.name.take(2).uppercase(),
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = ElectricMint
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = artist.name,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = AlabasterWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                items(
-                    items = followedArtists,
-                    key = { "fav_artist_list_${it.name}" }
-                ) { artist ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenArtist(artist.name) }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                            .testTag("library_favorite_artist_${artist.name}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(CarbonSurface),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (artist.artworkUrl.isNotBlank()) {
-                                OptimizedArtworkImage(
-                                    artworkUrl = artist.artworkUrl,
-                                    contentDescription = artist.name,
-                                    targetSizeDp = 50.dp,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                )
-                            } else {
-                                Text(
-                                    text = artist.name.take(2).uppercase(),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = ElectricMint
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = artist.name,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = AlabasterWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Followed Artist",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedSlate
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = "Open ${artist.name}",
-                            tint = MutedSlate
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Smart Auto-Mixes Section
-        val showMixesSection = (selectedFilter == LibraryFilterCategory.ALL && smartAutoPlaylists.isNotEmpty()) ||
-            selectedFilter == LibraryFilterCategory.MIXES
-        if (showMixesSection) {
-            item(key = "library_smart_mixes_header", contentType = "section_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Smart Mixes",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = AlabasterWhite
-                    )
-                    Text(
-                        text = "Auto-Curated",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily
-                        ),
-                        color = CyberCyan
-                    )
-                }
-            }
-
-            if (smartAutoPlaylists.isEmpty()) {
-                item(key = "library_empty_mixes", contentType = "empty_state") {
-                    Text(
-                        text = "Listen to a few tracks and your personalized Smart Mixes will appear automatically.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSlate,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                }
-            } else if (selectedFilter == LibraryFilterCategory.ALL) {
-                item(key = "library_smart_mixes_row", contentType = "smart_mixes_section") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.testTag("library_smart_mixes_row")
-                    ) {
-                        items(
-                            items = smartAutoPlaylists,
-                            key = { "smart_mix_${it.id}" }
-                        ) { mix ->
-                            val trackUnit = if (mix.trackCount == 1) "track" else "tracks"
-                            Row(
-                                modifier = Modifier
-                                    .width(246.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(CarbonSurface)
-                                    .clickable { onOpenPlaylist(mix) }
-                                    .padding(10.dp)
-                                    .testTag("library_smart_mix_card_${mix.id}"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(50.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(CarbonElevated),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (mix.artworkUrl.isNotBlank()) {
-                                        OptimizedArtworkImage(
-                                            artworkUrl = mix.artworkUrl,
-                                            contentDescription = mix.title,
-                                            targetSizeDp = 50.dp,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = CyberCyan,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = mix.title,
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = AlabasterWhite,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${mix.trackCount} $trackUnit",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily
-                                        ),
-                                        color = CyberCyan,
-                                        maxLines = 1
-                                    )
-                                }
-
-                                SoftTonalCircleIconButton(
-                                    icon = Icons.Filled.PlayArrow,
-                                    contentDescription = "Play ${mix.title}",
-                                    onClick = { onPlayPlaylist(mix) },
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                    isActive = false,
-                                    inactiveTint = ThemeOnPrimary,
-                                    containerColor = ElectricMint
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                items(
-                    items = smartAutoPlaylists,
-                    key = { "smart_mix_vert_${it.id}" }
-                ) { mix ->
-                    val trackUnit = if (mix.trackCount == 1) "track" else "tracks"
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenPlaylist(mix) }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                            .testTag("library_smart_mix_card_${mix.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CarbonElevated),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (mix.artworkUrl.isNotBlank()) {
-                                OptimizedArtworkImage(
-                                    artworkUrl = mix.artworkUrl,
-                                    contentDescription = mix.title,
-                                    targetSizeDp = 52.dp,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = CyberCyan,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = mix.title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = AlabasterWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${mix.trackCount} $trackUnit",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CyberCyan
-                            )
-                        }
-                        SoftTonalCircleIconButton(
-                            icon = Icons.Filled.PlayArrow,
-                            contentDescription = "Play ${mix.title}",
-                            onClick = { onPlayPlaylist(mix) },
-                            size = 36.dp,
-                            iconSize = 18.dp,
-                            isActive = false,
-                            inactiveTint = ThemeOnPrimary,
-                            containerColor = ElectricMint
-                        )
-                    }
-                }
-            }
-        }
-
-        // 6. Playlists Section (Editorial borderless list)
-        if (selectedFilter == LibraryFilterCategory.ALL || selectedFilter == LibraryFilterCategory.PLAYLISTS) {
-            item(key = "library_playlists_header", contentType = "section_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Playlists",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = AlabasterWhite
-                    )
-                    Text(
-                        text = "${importedPlaylists.size} saved",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily
-                        ),
-                        color = MutedSlate
-                    )
-                }
-            }
-
-            if (importedPlaylists.isEmpty()) {
-                item(key = "library_empty_playlists", contentType = "empty_state") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(ElectricMint.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.LibraryMusic,
-                                contentDescription = null,
-                                tint = ElectricMint,
-                                modifier = Modifier.size(23.dp)
-                            )
-                        }
-                        Text(
-                            text = "Build Your Collection",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = AlabasterWhite
-                        )
-                        Text(
-                            text = "Tap + New or Import above to create or bring playlists from Spotify, YouTube Music, or JioSaavn.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedSlate,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                items(
-                    items = importedPlaylists,
-                    key = { pl -> "lib_imported_pl_${pl.id}" },
-                    contentType = { "library_playlist_row" }
-                ) { playlist ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenPlaylist(playlist) }
-                            .padding(horizontal = 4.dp, vertical = 6.dp)
-                            .testTag("library_imported_playlist_row_${playlist.id}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CarbonSurface),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (playlist.artworkUrl.isNotBlank()) {
-                                OptimizedArtworkImage(
-                                    artworkUrl = playlist.artworkUrl,
-                                    contentDescription = playlist.title,
-                                    targetSizeDp = 54.dp,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Outlined.LibraryMusic,
-                                    contentDescription = null,
-                                    tint = AlabasterWhite,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                PlatformBadgePill(
-                                    platform = playlist.sourcePlatform
-                                )
-                                Text(
-                                    text = playlist.title,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = AlabasterWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                            }
-                            Text(
-                                text = "${playlist.sourcePlatform.ifBlank { "Echoic" }} • ${playlist.trackCount} Songs",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedSlate,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SoftTonalCircleIconButton(
-                                icon = Icons.Filled.PlayArrow,
-                                contentDescription = "Play ${playlist.title}",
-                                onClick = { onPlayPlaylist(playlist) },
-                                size = 36.dp,
-                                iconSize = 19.dp,
-                                isActive = false,
-                                inactiveTint = ThemeOnPrimary,
-                                containerColor = ElectricMint
-                            )
-                            SoftTonalCircleIconButton(
-                                icon = Icons.Outlined.DeleteOutline,
-                                contentDescription = "Remove ${playlist.title}",
-                                onClick = { onRemoveImportedPlaylist(playlist.id) },
-                                size = 36.dp,
-                                iconSize = 18.dp,
-                                inactiveTint = MutedSlate,
-                                containerColor = Color.Transparent
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 7. Liked Songs Section
-        if (selectedFilter == LibraryFilterCategory.ALL || selectedFilter == LibraryFilterCategory.LIKED) {
-            item(key = "library_liked_section_header", contentType = "section_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Favorite,
-                            contentDescription = null,
-                            tint = SunsetCoral,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Liked Songs",
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = AlabasterWhite
-                        )
-                    }
-
-                    Text(
-                        text = "${favoriteSongs.size} tracks",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily
-                        ),
-                        color = SunsetCoral
-                    )
-                }
-            }
-
-            if (favoriteSongs.isEmpty()) {
-                item(key = "library_empty_favorites", contentType = "empty_state") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(SunsetCoral.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FavoriteBorder,
-                                contentDescription = null,
-                                tint = SunsetCoral,
-                                modifier = Modifier.size(23.dp)
-                            )
-                        }
-                        Text(
-                            text = "No Liked Songs Yet",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = AlabasterWhite
-                        )
-                        Text(
-                            text = "Tap the heart icon on any track to keep your favorites right here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedSlate,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                val allLikedDownloaded = favoriteSongs.isNotEmpty() &&
-                    favoriteSongs.all { downloadedSongIds.contains(it.id) }
-                val isLikedBatchDownloading = batchDownloadProgress?.isActive == true &&
-                    batchDownloadProgress.collectionTitle == "Liked Songs"
-
-                item(key = "library_liked_quick_actions", contentType = "liked_actions_row") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = ElectricMint,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        sortedFavoriteSongs.firstOrNull()?.let { first ->
-                                            onPlaySong(first, sortedFavoriteSongs)
-                                        }
-                                    }
-                                    .testTag("library_liked_play_all_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = null,
-                                        tint = ThemeOnPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Play All",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = ThemeOnPrimary
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                color = CarbonSurface,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        val shuffled = sortedFavoriteSongs.shuffled()
-                                        shuffled.firstOrNull()?.let { first ->
-                                            onPlaySong(first, shuffled)
-                                        }
-                                    }
-                                    .testTag("library_liked_shuffle_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Shuffle,
-                                        contentDescription = null,
-                                        tint = ElectricMint,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Shuffle",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = AlabasterWhite
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            if (isLikedBatchDownloading) {
-                                Surface(
-                                    color = CyberCyan.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.testTag("library_liked_download_all_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = CyberCyan,
-                                            strokeWidth = 1.8.dp,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "${batchDownloadProgress?.completedCount ?: 0}/${batchDownloadProgress?.totalCount ?: favoriteSongs.size}",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = CyberCyan
-                                        )
-                                    }
-                                }
-                            } else {
-                                SoftTonalCircleIconButton(
-                                    icon = if (allLikedDownloaded) Icons.Filled.DownloadDone else Icons.Outlined.Download,
-                                    contentDescription = if (allLikedDownloaded) "All liked songs downloaded" else "Download all liked songs",
-                                    onClick = onDownloadAllLiked,
-                                    size = 38.dp,
-                                    iconSize = 18.dp,
-                                    isActive = allLikedDownloaded,
-                                    activeTint = CyberCyan,
-                                    inactiveTint = AlabasterWhite,
-                                    containerColor = CarbonSurface,
-                                    modifier = Modifier.testTag("library_liked_download_all_button")
-                                )
-                            }
-                        }
-
-                        if (favoriteSongs.size > 1) {
-                            TrackSortOrderChipsRow(
-                                selectedSortOrder = likedSortOrder,
-                                onSelectSortOrder = { likedSortOrder = it }
-                            )
-                        }
-                    }
-                }
-
-                itemsIndexed(
-                    items = sortedFavoriteSongs,
-                    key = { _, song -> "lib_fav_${song.id}" },
-                    contentType = { _, _ -> "song_track_row" }
-                ) { _, song ->
-                    val isCurrentTrack = currentTrackId == song.id
-                    SongTrackRowCard(
-                        song = song,
-                        isCurrentTrack = isCurrentTrack,
-                        isPlaying = isCurrentTrack && isPlaying,
-                        isResolving = isCurrentTrack && isResolvingStream,
-                        isDownloaded = downloadedSongIds.contains(song.id),
-                        isDownloading = downloadingSongIds.contains(song.id),
-                        isContainerless = true,
-                        onPlayClick = { onPlaySong(song, sortedFavoriteSongs) },
-                        onAddToQueueClick = { onAddToQueue(song) },
-                        onToggleFavoriteClick = { onToggleFavorite(song) },
-                        onToggleDownloadClick = { onToggleDownload(song) },
-                        onAddToPlaylistClick = { onAddToPlaylist(song) },
-                        onOpenArtistClick = { onOpenArtist(song.artist) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Dedicated Offline Downloads Tab Screen:
- * - Hero Header with Play All, Shuffle, and Storage Stats (Track Count, Total Duration, Storage MB)
- * - Cached Track List for zero-network offline playback
- */
-@Composable
-private fun OfflineDownloadsTabScreenContent(
-    offlineSongs: List<SongItem>,
-    downloadingSongIds: Set<String>,
-    batchDownloadProgress: BatchDownloadProgress?,
-    currentTrackId: String?,
-    isPlaying: Boolean,
-    isResolvingStream: Boolean,
-    innerPadding: PaddingValues,
-    onPlaySong: (SongItem, List<SongItem>) -> Unit,
-    onToggleFavorite: (SongItem) -> Unit,
-    onAddToQueue: (SongItem) -> Unit,
-    onToggleDownload: (SongItem) -> Unit,
-    onCancelBatchDownload: () -> Unit,
-    onClearAllDownloads: () -> Unit,
-    onAddToPlaylist: (SongItem) -> Unit,
-    onOpenArtist: (String) -> Unit,
-    onDiscoverMusicClick: () -> Unit
-) {
-    var showClearAllDialog by remember { mutableStateOf(false) }
-
-    val totalMinutes = remember(offlineSongs) {
-        val totalMs = offlineSongs.sumOf { it.durationMs.coerceAtLeast(180_000L) }
-        (totalMs / 60_000L).coerceAtLeast(if (offlineSongs.isNotEmpty()) 1L else 0L)
-    }
-
-    val totalStorageMbText = remember(offlineSongs) {
-        val actualBytes = offlineSongs.sumOf { song ->
-            if (song.localFilePath.isNotBlank()) {
-                runCatching { File(song.localFilePath).length() }.getOrDefault(0L)
-            } else {
-                0L
-            }
-        }
-        val mb = if (actualBytes > 0L) {
-            actualBytes.toDouble() / (1024.0 * 1024.0)
-        } else {
-            offlineSongs.size * 3.4
-        }
-        String.format(Locale.US, "%.1f MB", mb)
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            .widthIn(max = 680.dp)
-            .testTag("offline_downloads_tab_lazy_column"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // 1. Offline Downloads Hero Header Card with Play All, Shuffle, and Storage Stats
-        item(key = "offline_downloads_hero_card", contentType = "offline_hero_card") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                CyberCyan.copy(alpha = 0.22f),
-                                ElectricMint.copy(alpha = 0.14f),
-                                CarbonSurface
-                            )
-                        )
-                    )
-                    .border(
-                        width = 0.75.dp,
-                        color = CyberCyan.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(24.dp)
-                    )
-                    .padding(20.dp)
-                    .testTag("offline_downloads_hero_card")
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Surface(
-                                color = CyberCyan.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier.border(
-                                    width = 0.5.dp,
-                                    color = CyberCyan.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(50)
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DownloadDone,
-                                        contentDescription = null,
-                                        tint = CyberCyan,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "OFFLINE VAULT",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.8.sp
-                                        ),
-                                        color = CyberCyan
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            Text(
-                                text = "Offline Downloads",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontWeight = FontWeight.ExtraBold
-                                ),
-                                color = AlabasterWhite
-                            )
-                            Text(
-                                text = "Cached in high-bitrate M4A for instant playback without internet",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedSlate
-                            )
-                        }
-                    }
-
-                    // Storage Stats Telemetry Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OfflineStatBadge(
-                            label = "CACHED TRACKS",
-                            value = "${offlineSongs.size} Songs",
-                            accentColor = ElectricMint,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OfflineStatBadge(
-                            label = "PLAYTIME",
-                            value = "$totalMinutes Mins",
-                            accentColor = CyberCyan,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OfflineStatBadge(
-                            label = "STORAGE USED",
-                            value = totalStorageMbText,
-                            accentColor = AlabasterWhite,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    // Play All & Shuffle Action Buttons
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = {
-                                offlineSongs.firstOrNull()?.let { first ->
-                                    onPlaySong(first, offlineSongs)
-                                }
-                            },
-                            enabled = offlineSongs.isNotEmpty(),
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ElectricMint,
-                                contentColor = ThemeOnPrimary,
-                                disabledContainerColor = CarbonElevated,
-                                disabledContentColor = MutedSlate
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .testTag("offline_play_all_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Play All",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                val shuffled = offlineSongs.shuffled()
-                                shuffled.firstOrNull()?.let { first ->
-                                    onPlaySong(first, shuffled)
-                                }
-                            },
-                            enabled = offlineSongs.isNotEmpty(),
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = CarbonSurface,
-                                contentColor = AlabasterWhite,
-                                disabledContainerColor = CarbonElevated,
-                                disabledContentColor = MutedSlate
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                                .testTag("offline_shuffle_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Shuffle,
-                                contentDescription = null,
-                                tint = if (offlineSongs.isNotEmpty()) CyberCyan else MutedSlate,
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Shuffle",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Active Batch Download Progress Banner with Cancel Action
-        if (batchDownloadProgress != null && batchDownloadProgress.isActive) {
-            item(key = "offline_active_batch_card", contentType = "active_batch_banner") {
-                Surface(
-                    color = CyberCyan.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(0.75.dp, CyberCyan.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            color = CyberCyan,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Downloading ${batchDownloadProgress.collectionTitle}",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = AlabasterWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${batchDownloadProgress.completedCount} of ${batchDownloadProgress.totalCount} tracks completed",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
-                                ),
-                                color = CyberCyan
-                            )
-                        }
-                        TextButton(
-                            onClick = onCancelBatchDownload,
-                            modifier = Modifier.testTag("offline_cancel_batch_button")
-                        ) {
-                            Text(
-                                text = "Cancel",
-                                color = SunsetCoral,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Downloaded Tracks List or Empty State
-        if (offlineSongs.isEmpty()) {
-            item(key = "offline_empty_state", contentType = "empty_state") {
-                Surface(
-                    color = CarbonSurface,
-                    shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(0.5.dp, SubtleBorder, RoundedCornerShape(22.dp))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(CyberCyan.copy(alpha = 0.14f))
-                                .border(0.75.dp, CyberCyan.copy(alpha = 0.45f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = null,
-                                tint = CyberCyan,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-
-                        Text(
-                            text = "No Offline Downloads Yet",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = AlabasterWhite
-                        )
-
-                        Text(
-                            text = "Tap the download icon on any track in Search, Liked Songs, or the Full-Screen Player to save it for offline listening.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MutedSlate,
-                            textAlign = TextAlign.Center
-                        )
-
-                        OutlinedButton(
-                            onClick = onDiscoverMusicClick,
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = CarbonElevated,
-                                contentColor = ElectricMint
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = null,
-                                tint = ElectricMint,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Browse & Download Songs",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            item(key = "offline_tracks_section_header", contentType = "section_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "Downloaded Tracks",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = AlabasterWhite
-                        )
-                        Text(
-                            text = "Ready for offline play",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyberCyan
-                        )
-                    }
-
-                    TextButton(
-                        onClick = { showClearAllDialog = true },
-                        modifier = Modifier.testTag("offline_clear_all_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Clear all downloads",
-                            tint = SunsetCoral,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Clear All",
-                            color = SunsetCoral,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                    }
-                }
-            }
-
-            itemsIndexed(
-                items = offlineSongs,
-                key = { _, song -> "offline_tab_${song.id}" },
-                contentType = { _, _ -> "song_track_row" }
-            ) { _, song ->
-                val isCurrentTrack = currentTrackId == song.id
-                SongTrackRowCard(
-                    song = song,
-                    isCurrentTrack = isCurrentTrack,
-                    isPlaying = isCurrentTrack && isPlaying,
-                    isResolving = isCurrentTrack && isResolvingStream,
-                    isDownloaded = true,
-                    isDownloading = downloadingSongIds.contains(song.id),
-                    onPlayClick = { onPlaySong(song, offlineSongs) },
-                    onAddToQueueClick = { onAddToQueue(song) },
-                    onToggleFavoriteClick = { onToggleFavorite(song) },
-                    onToggleDownloadClick = { onToggleDownload(song) },
-                    onAddToPlaylistClick = { onAddToPlaylist(song) },
-                    onOpenArtistClick = { onOpenArtist(song.artist) }
-                )
-            }
-        }
-    }
-
-    if (showClearAllDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearAllDialog = false },
-            containerColor = CarbonSurface,
-            titleContentColor = AlabasterWhite,
-            textContentColor = MutedSlate,
-            title = {
-                Text(
-                    text = "Clear All Downloads?",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                )
-            },
-            text = {
-                Text(
-                    text = "This will remove all ${offlineSongs.size} cached tracks and free $totalStorageMbText of local storage.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearAllDialog = false
-                        onClearAllDownloads()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SunsetCoral,
-                        contentColor = ThemeOnPrimary
-                    ),
-                    modifier = Modifier.testTag("confirm_clear_downloads_button")
-                ) {
-                    Text("Clear All", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearAllDialog = false }) {
-                    Text("Cancel", color = MutedSlate)
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun OfflineStatBadge(
-    label: String,
-    value: String,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = CarbonElevated,
-        shape = RoundedCornerShape(14.dp),
-        modifier = modifier.border(
-            width = 0.5.dp,
-            color = SubtleBorder.copy(alpha = 0.7f),
-            shape = RoundedCornerShape(14.dp)
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 9.sp,
-                    letterSpacing = 0.5.sp
-                ),
-                color = MutedSlate,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-// SettingsAndEqTabScreen, VoiceEnabledSearchBar, SongTrackRowCard, CreateCustomPlaylistDialog,
-// and AddToPlaylistBottomSheet have been modularized into dedicated screen files.
 
 

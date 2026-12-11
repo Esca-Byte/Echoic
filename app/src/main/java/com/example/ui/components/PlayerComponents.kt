@@ -91,7 +91,6 @@ import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Tune
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.material3.AlertDialog
@@ -99,21 +98,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -149,10 +143,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.Context
@@ -221,7 +213,6 @@ import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val TWO_PI_FLOAT = (2.0 * Math.PI).toFloat()
@@ -241,7 +232,8 @@ fun SoftTonalCircleIconButton(
     activeTint: Color = Color.Unspecified,
     inactiveTint: Color = Color.Unspecified,
     containerColor: Color = Color.Unspecified,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    animateIconMorph: Boolean = false
 ) {
     val resolvedActiveTint = activeTint.takeOrElse { ElectricMint }
     val resolvedInactiveTint = inactiveTint.takeOrElse { AlabasterWhite }
@@ -266,19 +258,8 @@ fun SoftTonalCircleIconButton(
     }
 
     val reduceMotion = LocalMotionConfig.current.reduceMotion
-    val resolvedContainer by animateColorAsState(
-        targetValue = targetContainer,
-        animationSpec = MotionTokens.microTween(reduceMotion),
-        label = "softCircleContainer"
-    )
-    val resolvedBorderColor by animateColorAsState(
-        targetValue = targetBorderColor,
-        animationSpec = MotionTokens.microTween(reduceMotion),
-        label = "softCircleBorder"
-    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    // Principle #4: Subtle Squash & Stretch on press-down (GPU draw-phase only)
     val buttonScaleX by animateFloatAsState(
         targetValue = if (isPressed && enabled && !reduceMotion) 1.04f else 1f,
         animationSpec = MotionTokens.snappySpring(reduceMotion),
@@ -295,12 +276,14 @@ fun SoftTonalCircleIconButton(
             .minimumInteractiveComponentSize()
             .size(size)
             .graphicsLayer {
-                scaleX = buttonScaleX
-                scaleY = buttonScaleY
+                if (isPressed && enabled && !reduceMotion) {
+                    scaleX = buttonScaleX
+                    scaleY = buttonScaleY
+                }
             }
             .clip(CircleShape)
-            .background(resolvedContainer)
-            .border(width = 0.85.dp, color = resolvedBorderColor, shape = CircleShape)
+            .background(targetContainer)
+            .border(width = 0.85.dp, color = targetBorderColor, shape = CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -309,20 +292,29 @@ fun SoftTonalCircleIconButton(
             ),
         contentAlignment = Alignment.Center
     ) {
-        AnimatedContent(
-            targetState = icon,
-            transitionSpec = {
-                if (reduceMotion) {
-                    fadeIn(tween(90)).togetherWith(fadeOut(tween(80)))
-                } else {
-                    (scaleIn(MotionTokens.tactilePopSpring(false)) + fadeIn(tween(MotionTokens.MicroMs)))
-                        .togetherWith(scaleOut(tween(90)) + fadeOut(tween(90)))
-                }
-            },
-            label = "softCircleIconMorph"
-        ) { targetIcon ->
+        if (animateIconMorph) {
+            AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    if (reduceMotion) {
+                        fadeIn(tween(90)).togetherWith(fadeOut(tween(80)))
+                    } else {
+                        (scaleIn(MotionTokens.tactilePopSpring(false)) + fadeIn(tween(MotionTokens.MicroMs)))
+                            .togetherWith(scaleOut(tween(90)) + fadeOut(tween(90)))
+                    }
+                },
+                label = "softCircleIconMorph"
+            ) { targetIcon ->
+                Icon(
+                    imageVector = targetIcon,
+                    contentDescription = contentDescription,
+                    tint = resolvedTint,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        } else {
             Icon(
-                imageVector = targetIcon,
+                imageVector = icon,
                 contentDescription = contentDescription,
                 tint = resolvedTint,
                 modifier = Modifier.size(iconSize)
@@ -349,6 +341,7 @@ fun PlatformBadgePill(
     val themeMintColor = ElectricMint
     val accentColor = remember(cleanLabel, themeMintColor) {
         when {
+            cleanLabel.contains("AMAZON") -> Color(0xFF00A8E1)
             cleanLabel.contains("SPOTIFY") -> Color(0xFF1DB954)
             cleanLabel.contains("YOUTUBE") || cleanLabel.contains("YT") -> Color(0xFFFF3B5C)
             cleanLabel.contains("SAAVN") -> Color(0xFF2BC5B4)
@@ -410,23 +403,54 @@ fun AnimatedFavoriteButton(
     val resolvedContainerArg = containerColor.takeOrElse { CarbonElevated }
     val burstAccentColor = ElectricMint
     val haptic = LocalHapticFeedback.current
+
+    // Defer Animatable & LaunchedEffect allocations until the user interacts with this heart button.
+    var hasUserToggled by remember { mutableStateOf(false) }
+    var pendingFirstTapTarget by remember { mutableStateOf<Boolean?>(null) }
+
+    val staticContainer = if (isFavorite) resolvedActiveTintArg.copy(alpha = 0.18f) else resolvedContainerArg
+    val staticBorder = if (isFavorite) resolvedActiveTintArg.copy(alpha = 0.65f) else SubtleBorder.copy(alpha = 0.65f)
+    val staticTint = if (isFavorite) resolvedActiveTintArg else resolvedInactiveTintArg
+
+    if (!hasUserToggled || reduceMotion) {
+        Box(
+            modifier = modifier
+                .minimumInteractiveComponentSize()
+                .size(size)
+                .clip(CircleShape)
+                .background(staticContainer)
+                .border(width = 0.75.dp, color = staticBorder, shape = CircleShape)
+                .clickable {
+                    pendingFirstTapTarget = !isFavorite
+                    hasUserToggled = true
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
+                contentDescription = contentDescription,
+                tint = staticTint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+        return
+    }
+
     val heartScaleX = remember { Animatable(1f) }
     val heartScaleY = remember { Animatable(1f) }
     val heartRotation = remember { Animatable(0f) }
     val burstProgress = remember { Animatable(0f) }
 
-    var previousFavorite by remember { mutableStateOf(isFavorite) }
+    var previousFavorite by remember { mutableStateOf(pendingFirstTapTarget?.let { !it } ?: isFavorite) }
 
-    LaunchedEffect(isFavorite, reduceMotion) {
-        if (isFavorite != previousFavorite) {
-            previousFavorite = isFavorite
-            if (reduceMotion) {
-                burstProgress.snapTo(0f)
-                heartRotation.snapTo(0f)
-                heartScaleX.snapTo(1f)
-                heartScaleY.snapTo(1f)
-            } else if (isFavorite) {
-                // Principle #16: Secondary Action (8-dot radial shimmer + shockwave ring)
+    LaunchedEffect(isFavorite, pendingFirstTapTarget) {
+        val targetFav = pendingFirstTapTarget ?: isFavorite
+        if (targetFav != previousFavorite) {
+            previousFavorite = targetFav
+            pendingFirstTapTarget = null
+            if (targetFav) {
                 launch {
                     burstProgress.snapTo(0.01f)
                     burstProgress.animateTo(
@@ -441,7 +465,6 @@ fun AnimatedFavoriteButton(
                     heartRotation.animateTo(9f, tween(85))
                     heartRotation.animateTo(0f, MotionTokens.snappySpring(false))
                 }
-                // Principle #7 (Anticipation) + #4 (Squash & Stretch) + #1 (Exaggeration)
                 launch {
                     heartScaleX.animateTo(1.14f, tween(50))
                     heartScaleX.animateTo(1.24f, MotionTokens.tactilePopSpring(false))
@@ -464,18 +487,18 @@ fun AnimatedFavoriteButton(
     }
 
     val resolvedContainer by animateColorAsState(
-        targetValue = if (isFavorite) resolvedActiveTintArg.copy(alpha = 0.18f) else resolvedContainerArg,
-        animationSpec = MotionTokens.microTween(reduceMotion),
+        targetValue = staticContainer,
+        animationSpec = MotionTokens.microTween(false),
         label = "favContainerColor"
     )
     val resolvedBorder by animateColorAsState(
-        targetValue = if (isFavorite) resolvedActiveTintArg.copy(alpha = 0.65f) else SubtleBorder.copy(alpha = 0.65f),
-        animationSpec = MotionTokens.microTween(reduceMotion),
+        targetValue = staticBorder,
+        animationSpec = MotionTokens.microTween(false),
         label = "favBorderColor"
     )
     val resolvedTint by animateColorAsState(
-        targetValue = if (isFavorite) resolvedActiveTintArg else resolvedInactiveTintArg,
-        animationSpec = MotionTokens.microTween(reduceMotion),
+        targetValue = staticTint,
+        animationSpec = MotionTokens.microTween(false),
         label = "favIconTint"
     )
 
@@ -536,8 +559,9 @@ fun AnimatedFavoriteButton(
 }
 
 /**
- * Scroll-Optimized Artwork Image that caches its ImageRequest with exact target pixel dimensions
- * so LazyColumn / LazyRow scrolling never allocates requests or decodes oversized bitmaps on the UI thread.
+ * Scroll-Optimized Artwork Image that buckets pixel targets into consistent cache tiers
+ * so reused covers (48dp rows, 54dp playlists, 72dp showcase cards) share the same memory cache key
+ * without decoding duplicate bitmaps or flickering during scroll and sync.
  */
 @Composable
 fun OptimizedArtworkImage(
@@ -547,17 +571,28 @@ fun OptimizedArtworkImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop
 ) {
+    if (artworkUrl.isBlank()) {
+        Box(modifier = modifier)
+        return
+    }
     val context = LocalContext.current
     val density = LocalDensity.current
-    val targetSizePx = remember(targetSizeDp, density) {
-        with(density) { (targetSizeDp * 1.6f).roundToPx().coerceIn(96, 720) }
+    val cacheBucketPx = remember(targetSizeDp, density) {
+        val rawPx = with(density) { (targetSizeDp * 1.6f).roundToPx() }
+        when {
+            rawPx <= 192 -> 192
+            rawPx <= 384 -> 384
+            else -> 640
+        }
     }
-    val imageRequest = remember(context, artworkUrl, targetSizePx) {
+    val cacheKey = "${artworkUrl}_$cacheBucketPx"
+    val imageRequest = remember(context, artworkUrl, cacheBucketPx) {
         ImageRequest.Builder(context)
             .data(artworkUrl)
-            .size(targetSizePx)
+            .size(cacheBucketPx)
             .precision(Precision.INEXACT)
-            .memoryCacheKey("${artworkUrl}_$targetSizePx")
+            .memoryCacheKey(cacheKey)
+            .placeholderMemoryCacheKey(cacheKey)
             .diskCacheKey(artworkUrl)
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCachePolicy(CachePolicy.ENABLED)
@@ -711,7 +746,6 @@ fun MiniPlayer(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
 
-    // Principle #15 (Interruptible Motion) + #5 (Rubber Banding) + #12 (Arcs) + #17 (Solid Drawing)
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
     var rawDragX by remember { mutableFloatStateOf(0f) }
@@ -753,7 +787,7 @@ fun MiniPlayer(
                 detectDragGestures(
                     onDragStart = {
                         didTriggerThresholdHaptic = false
-                        // Principle #15: Immediately interrupt any in-flight spring rebound
+                        // Immediately interrupt any in-flight spring rebound
                         coroutineScope.launch {
                             offsetX.stop()
                             offsetY.stop()
@@ -885,7 +919,6 @@ fun MiniPlayer(
 
                 Spacer(modifier = Modifier.width(6.dp))
 
-                // Principle #1 (Exaggeration) + #4 (Squash & Stretch) + #6 (Doherty Threshold)
                 val miniPlayInteraction = remember { MutableInteractionSource() }
                 val isMiniPlayPressed by miniPlayInteraction.collectIsPressedAsState()
                 val miniPlayScaleX by animateFloatAsState(
@@ -1162,7 +1195,6 @@ fun ExpandedPlayerSheet(
     val handleDragDelta: (Float) -> Unit = { dragAmount ->
         rawSheetDragY += dragAmount
         val dampedY = if (rawSheetDragY < 0f) {
-            // Principle #5: Rubber Banding upward pull past top stop
             rubberBandDrag(rawSheetDragY, softLimit = 0f, maxOverflow = maxUpwardStretchPx, stiffnessFactor = 0.016f)
         } else {
             rawSheetDragY
@@ -1194,8 +1226,7 @@ fun ExpandedPlayerSheet(
                 val dy = sheetDragOffsetY.value
                 translationY = dy
                 if (!reduceMotion && dy > 0f) {
-                    // Principle #2 (Origin Awareness) + #17 (Solid Drawing):
-                    // Gently scales & rounds toward the bottom MiniPlayer anchor while pulling down
+                    // Gently scales and rounds toward the bottom MiniPlayer anchor while pulling down
                     val progress = (dy / (collapseThresholdPx * 3.2f)).coerceIn(0f, 1f)
                     val s = 1f - progress * 0.06f
                     scaleX = s
@@ -1543,7 +1574,6 @@ private fun FrostedGlassCircleIconButton(
     )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    // Principle #4 (Squash & Stretch) + #7 (Anticipation)
     val buttonScaleX by animateFloatAsState(
         targetValue = when {
             isPressed && !reduceMotion -> 1.045f
@@ -1655,7 +1685,6 @@ private fun PlayerControlsTabContent(
     var didTriggerSkipHaptic by remember(currentTrack.id) { mutableStateOf(false) }
     val hasLyricsSlot = isLyricsLoading || (currentLyrics != null && currentLyrics.lines.isNotEmpty())
 
-    // Principle #11 (Follow-Through): Metadata settles ~38ms behind hero artwork on track change
     val metadataFollowOffset = remember(currentTrack.id) { Animatable(if (reduceMotion) 0f else 18f) }
     val metadataFollowAlpha = remember(currentTrack.id) { Animatable(if (reduceMotion) 1f else 0.25f) }
     LaunchedEffect(currentTrack.id, reduceMotion) {
@@ -1684,7 +1713,6 @@ private fun PlayerControlsTabContent(
         ) {
             Spacer(modifier = Modifier.height(6.dp))
 
-            // 1. Hero Album Art: Arcs (#12) + Solid Drawing 3D Depth (#17) + Rubber Banding (#5) + Interruptible (#15)
             Box(
                 modifier = Modifier
                     .widthIn(max = maxArtSide)
@@ -1745,7 +1773,6 @@ private fun PlayerControlsTabContent(
                         scaleY = artworkScale
                         translationX = dx
                         if (!reduceMotion) {
-                            // Principle #12: Curved Pendulum Arc + Principle #17: Solid Drawing 3D tilt
                             translationY = -abs(normX).coerceAtMost(1.2f) * arcLiftPx
                             rotationZ = normX * 4.8f
                             rotationY = normX * 7.5f
@@ -2132,7 +2159,7 @@ fun InteractiveWaveformProgressBar(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp) // Principle #8 (Fitts's Law): generous thumb scrubbing hit zone
+                    .height(56.dp)
                     .graphicsLayer {
                         scaleX = scrubContainerScale
                         scaleY = scrubContainerScale
@@ -2237,7 +2264,6 @@ fun InteractiveWaveformProgressBar(
                 }
             }
 
-            // Principle #16 (Secondary Action): Elevated live scrub timestamp badge tracking thumb X
             androidx.compose.animation.AnimatedVisibility(
                 visible = isScrubbing,
                 enter = if (reduceMotion) fadeIn(tween(90)) else scaleIn(
@@ -2499,7 +2525,6 @@ private fun UpNextQueueTabContent(
         val renderQueueRow: @Composable (SongItem, Boolean) -> Unit = { song, isAutoGenerated ->
             val isCurrent = song.id == currentTrackId
             val isDragged = draggedItemKey == song.id
-            // Principle #11 (Follow-Through) + #17 (Solid Drawing): weighted spring lift & settle on drag
             val rowDragScale by animateFloatAsState(
                 targetValue = if (isDragged && !reduceMotion) 1.028f else 1f,
                 animationSpec = MotionTokens.snappySpring(reduceMotion),
@@ -2950,11 +2975,11 @@ private fun SyncedLyricsTabContent(
     val effectiveCurrentIndex = remember(
         lyricsData,
         currentLyricIndex,
-        selectedVariantIndex,
+        activeVariant,
         activeLines,
         activeIsSynced
     ) {
-        if (selectedVariantIndex == 0 || !activeIsSynced) {
+        if (!activeIsSynced || activeLines === lyricsData?.lines) {
             currentLyricIndex
         } else {
             val anchorTimeMs = lyricsData?.lines?.getOrNull(currentLyricIndex)?.startTimeMs ?: 0L
@@ -3212,7 +3237,6 @@ private fun SyncedLyricsTabContent(
                                 val isActive = index == effectiveCurrentIndex
                                 val isPassed = effectiveCurrentIndex >= 0 && index < effectiveCurrentIndex
 
-                                // Principle #13 (Von Restorff Effect) + #9 (Slow In, Slow Out)
                                 val lineColor by animateColorAsState(
                                     targetValue = when {
                                         isActive -> ElectricMint
@@ -3976,13 +4000,6 @@ private suspend fun shareRenderedLyricCardPng(
     }
 }
 
-private fun formatPhoneticLyricLine(raw: String): String {
-    val cleaned = raw
-        .replace(Regex("\\[(?:Verse|Chorus|Bridge|Intro|Outro|Hook).*?]", RegexOption.IGNORE_CASE), "")
-        .trim()
-    return cleaned.ifBlank { raw }
-}
-
 @Composable
 private fun PlayerTransportSection(
     trackId: String,
@@ -4013,7 +4030,6 @@ private fun PlayerTransportSection(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Principle #8 (Fitts's Law) + #7 (Anticipation) + #1 (Exaggeration) + #4 (Squash & Stretch) + #13 (Von Restorff)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -4051,7 +4067,7 @@ private fun PlayerTransportSection(
                 animationSpec = MotionTokens.snappySpring(reduceMotion),
                 label = "playBtnSize"
             )
-            // Principle #1 (Exaggeration): Play/Pause unmistakably morphs between Circle <-> Rounded Squircle
+            // Play/Pause morphs between circle and rounded squircle
             val playBtnCorner by animateDpAsState(
                 targetValue = if (isPlaying) 22.dp else 35.dp,
                 animationSpec = MotionTokens.fluidSpring(reduceMotion),

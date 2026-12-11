@@ -56,11 +56,12 @@ class ExampleRobolectricTest {
         assertEquals("Top 50 — India", discoveryData.allPlaylists.first().title)
 
         val bottomTabs = BottomNavTab.entries
-        assertEquals(4, bottomTabs.size)
+        assertEquals(5, bottomTabs.size)
         assertEquals("Home", bottomTabs[0].label)
         assertEquals("Search", bottomTabs[1].label)
         assertEquals("Library", bottomTabs[2].label)
-        assertEquals("Settings & EQ", bottomTabs[3].label)
+        assertEquals("Downloads", bottomTabs[3].label)
+        assertEquals("Settings & EQ", bottomTabs[4].label)
 
         val bands = defaultEqBands()
         assertEquals(5, bands.size)
