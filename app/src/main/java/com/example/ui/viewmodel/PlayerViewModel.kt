@@ -18,6 +18,7 @@ import com.example.data.local.PlaybackSessionStore
 import com.example.data.model.AlbumDetailData
 import com.example.data.model.AlbumReleaseItem
 import com.example.data.model.AppThemeState
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.ArtistProfileData
 import com.example.data.model.AudioQualitySettings
 import com.example.data.model.BatchDownloadProgress
@@ -39,13 +40,17 @@ import com.example.data.model.SearchFilterType
 import com.example.data.model.SharedLinkKind
 import com.example.data.model.SleepTimerState
 import com.example.data.model.SongItem
+import com.example.data.model.StorageBreakdownData
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.StudioThemePreset
 import com.example.data.model.TimeOfDayShelfData
 import com.example.data.model.defaultEqBands
+import com.example.data.remote.GitHubUpdateChecker
 import com.example.data.repository.MusicRepository
 import com.example.service.PlaybackService
 import com.example.widget.MiniPlayerWidgetProvider
+import coil.Coil
+import java.io.File
 import java.util.Calendar
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
@@ -300,6 +305,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _isPlayerExpanded = MutableStateFlow(false)
     val isPlayerExpanded: StateFlow<Boolean> = _isPlayerExpanded.asStateFlow()
 
+    private val _isDrivingModeActive = MutableStateFlow(false)
+    val isDrivingModeActive: StateFlow<Boolean> = _isDrivingModeActive.asStateFlow()
+
+    private val _storageBreakdown = MutableStateFlow(StorageBreakdownData())
+    val storageBreakdown: StateFlow<StorageBreakdownData> = _storageBreakdown.asStateFlow()
+
+    private val _appUpdateInfo = MutableStateFlow(
+        AppUpdateInfo(currentVersionName = GitHubUpdateChecker.getInstalledVersionName(application))
+    )
+    val appUpdateInfo: StateFlow<AppUpdateInfo> = _appUpdateInfo.asStateFlow()
+
     private val _statusBannerMessage = MutableStateFlow<String?>(null)
     val statusBannerMessage: StateFlow<String?> = _statusBannerMessage.asStateFlow()
 
@@ -417,6 +433,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         observeDebouncedSearch()
         observeLibraryForSmartPlaylists()
         startSmooth100msTicker()
+        refreshStorageBreakdown()
+        checkForAppUpdates(userInitiated = false)
         if (!_hasCompletedOnboarding.value) {
             hydrateOnboardingArtistPortraits()
         }
@@ -432,6 +450,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _equalizerState.value = savedAudio.copy(
             autoQueueRadio = true
         )
+        _playbackSpeed.value = savedAudio.playbackSpeed.coerceIn(0.5f, 2.0f)
+        _playbackPitch.value = savedAudio.playbackPitch.coerceIn(0.75f, 1.5f)
     }
 
     fun setStreamingQualityMode(mode: StreamingQualityMode) {
@@ -1689,6 +1709,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun removeTracksFromPlaylist(playlistId: String, songIds: Set<String>) {
+        if (songIds.isEmpty()) return
+        viewModelScope.launch {
+            var lastUpdated: PlaylistItem? = null
+            songIds.forEach { songId ->
+                repository.removeSongFromPlaylist(playlistId, songId)?.let { lastUpdated = it }
+            }
+            val updated = lastUpdated
+            if (updated != null) {
+                if (_selectedPlaylist.value?.id == playlistId) {
+                    _selectedPlaylist.value = updated
+                    _selectedPlaylistTracks.value = enrichTrackFlags(updated.preloadedTracks)
+                }
+                val label = if (songIds.size == 1) "1 track" else "${songIds.size} tracks"
+                showStatusMessage("Removed $label from \"${updated.title}\"")
+            }
+        }
+    }
+
     /**
      * Reorders tracks inside a saved or custom playlist in Library.
      */
@@ -2067,6 +2106,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             PlaybackService.CMD_SET_EQ_ENABLED,
             Bundle().apply { putBoolean(PlaybackService.ARG_EQ_ENABLED, eq.isEnabled) }
         )
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_CROSSFADE_SECONDS,
+            Bundle().apply { putInt(PlaybackService.ARG_CROSSFADE_SECONDS, eq.crossfadeSeconds) }
+        )
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_GAPLESS_PLAYBACK,
+            Bundle().apply { putBoolean(PlaybackService.ARG_GAPLESS_ENABLED, eq.gaplessPlayback) }
+        )
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_LOUDNESS_NORMALIZATION,
+            Bundle().apply {
+                putBoolean(PlaybackService.ARG_LOUDNESS_ENABLED, eq.loudnessNormalizationEnabled)
+                putInt(PlaybackService.ARG_LOUDNESS_GAIN_MB, eq.loudnessTargetGainMb)
+            }
+        )
+        controller.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
         sendServiceCustomCommand(
             PlaybackService.CMD_REFRESH_SHUFFLE_ICON,
             Bundle().apply { putBoolean(PlaybackService.ARG_IS_SHUFFLED, _isShuffled.value) }
@@ -3193,20 +3248,144 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clampedSpeed = speed.coerceIn(0.75f, 1.5f)
+        val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
         _playbackSpeed.value = clampedSpeed
-        if (_equalizerState.value.isEnabled) {
-            val pitch = _playbackPitch.value
-            mediaController?.playbackParameters = PlaybackParameters(clampedSpeed, pitch)
-        }
+        _equalizerState.value = _equalizerState.value.copy(playbackSpeed = clampedSpeed)
+        mediaController?.playbackParameters = PlaybackParameters(clampedSpeed, _playbackPitch.value)
+        persistAudioConsoleSettings()
     }
 
     fun setPlaybackPitch(pitch: Float) {
         val clampedPitch = pitch.coerceIn(0.75f, 1.5f)
         _playbackPitch.value = clampedPitch
-        if (_equalizerState.value.isEnabled) {
-            val speed = _playbackSpeed.value
-            mediaController?.playbackParameters = PlaybackParameters(speed, clampedPitch)
+        _equalizerState.value = _equalizerState.value.copy(playbackPitch = clampedPitch)
+        mediaController?.playbackParameters = PlaybackParameters(_playbackSpeed.value, clampedPitch)
+        persistAudioConsoleSettings()
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 12)
+        _equalizerState.value = _equalizerState.value.copy(crossfadeSeconds = clamped)
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_CROSSFADE_SECONDS,
+            Bundle().apply { putInt(PlaybackService.ARG_CROSSFADE_SECONDS, clamped) }
+        )
+        persistAudioConsoleSettings()
+    }
+
+    fun setGaplessPlayback(enabled: Boolean) {
+        _equalizerState.value = _equalizerState.value.copy(gaplessPlayback = enabled)
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_GAPLESS_PLAYBACK,
+            Bundle().apply { putBoolean(PlaybackService.ARG_GAPLESS_ENABLED, enabled) }
+        )
+        persistAudioConsoleSettings()
+    }
+
+    fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        val updated = _equalizerState.value.copy(loudnessNormalizationEnabled = enabled)
+        _equalizerState.value = updated
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_LOUDNESS_NORMALIZATION,
+            Bundle().apply {
+                putBoolean(PlaybackService.ARG_LOUDNESS_ENABLED, enabled)
+                putInt(PlaybackService.ARG_LOUDNESS_GAIN_MB, updated.loudnessTargetGainMb)
+            }
+        )
+        persistAudioConsoleSettings()
+        showStatusMessage(
+            if (enabled) "Loudness Normalization enabled" else "Loudness Normalization off"
+        )
+    }
+
+    fun setLoudnessTargetGainMb(gainMb: Int) {
+        val clamped = gainMb.coerceIn(0, 800)
+        val updated = _equalizerState.value.copy(loudnessTargetGainMb = clamped)
+        _equalizerState.value = updated
+        if (updated.loudnessNormalizationEnabled) {
+            sendServiceCustomCommand(
+                PlaybackService.CMD_SET_LOUDNESS_NORMALIZATION,
+                Bundle().apply {
+                    putBoolean(PlaybackService.ARG_LOUDNESS_ENABLED, true)
+                    putInt(PlaybackService.ARG_LOUDNESS_GAIN_MB, clamped)
+                }
+            )
+        }
+        persistAudioConsoleSettings()
+    }
+
+    fun setDrivingModeActive(active: Boolean) {
+        _isDrivingModeActive.value = active
+        if (active) {
+            _isPlayerExpanded.value = false
+        }
+    }
+
+    fun refreshStorageBreakdown() {
+        val app = getApplication<Application>()
+        _storageBreakdown.value = _storageBreakdown.value.copy(isMeasuring = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val audioBytes = PlaybackService.getAudioCacheSizeBytes(app)
+            val artworkBytes = listOf(
+                File(app.cacheDir, "echoic_artwork_cache"),
+                File(app.cacheDir, "somify_artwork_cache")
+            ).sumOf { dir ->
+                if (dir.exists()) dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
+            }
+            val offlineBytes = offlineSongs.value.sumOf { song ->
+                if (song.localFilePath.isNotBlank()) {
+                    File(song.localFilePath).takeIf { it.exists() }?.length() ?: 0L
+                } else {
+                    0L
+                }
+            }
+            _storageBreakdown.value = StorageBreakdownData(
+                audioCacheBytes = audioBytes,
+                artworkCacheBytes = artworkBytes,
+                offlineDownloadsBytes = offlineBytes,
+                isMeasuring = false,
+                isClearingCache = false
+            )
+        }
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun clearStreamingAndArtworkCache() {
+        val app = getApplication<Application>()
+        if (_storageBreakdown.value.isClearingCache) return
+        _storageBreakdown.value = _storageBreakdown.value.copy(isClearingCache = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { PlaybackService.clearAudioCache(app) }
+            runCatching {
+                val loader = Coil.imageLoader(app)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+            listOf(
+                File(app.cacheDir, "echoic_artwork_cache"),
+                File(app.cacheDir, "somify_artwork_cache")
+            ).forEach { dir ->
+                if (dir.exists()) runCatching { dir.deleteRecursively() }
+            }
+            refreshStorageBreakdown()
+            showStatusMessage("Cleared audio & artwork caches")
+        }
+    }
+
+    fun checkForAppUpdates(userInitiated: Boolean = false) {
+        val app = getApplication<Application>()
+        if (_appUpdateInfo.value.isChecking) return
+        _appUpdateInfo.value = _appUpdateInfo.value.copy(isChecking = true, errorMessage = null)
+        viewModelScope.launch {
+            val result = GitHubUpdateChecker.checkLatestRelease(app)
+            _appUpdateInfo.value = result
+            if (userInitiated) {
+                when {
+                    result.isUpdateAvailable -> showStatusMessage("Echoic ${result.latestVersionTag} is available!")
+                    result.errorMessage != null -> showStatusMessage("Could not check updates: ${result.errorMessage}")
+                    else -> showStatusMessage("Echoic v${result.currentVersionName} is up to date")
+                }
+            }
         }
     }
 
@@ -3229,14 +3408,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 PlaybackService.CMD_SET_EQ_ENABLED,
                 Bundle().apply { putBoolean(PlaybackService.ARG_EQ_ENABLED, true) }
             )
-            mediaController?.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
         } else {
-            mediaController?.playbackParameters = PlaybackParameters(1.0f, 1.0f)
             sendServiceCustomCommand(
                 PlaybackService.CMD_SET_EQ_ENABLED,
                 Bundle().apply { putBoolean(PlaybackService.ARG_EQ_ENABLED, false) }
             )
         }
+        mediaController?.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
     }
 
     private fun clearKaraokeModeIfActive() {
@@ -3403,12 +3581,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val updated = _themeState.value.copy(selectedTheme = preset)
         _themeState.value = updated
         PlaybackSessionStore.saveThemeSettings(getApplication(), updated)
+        MiniPlayerWidgetProvider.syncWidget(getApplication(), _currentTrack.value, _isPlaying.value)
     }
 
     fun setAmoledPureBlack(enabled: Boolean) {
         val updated = _themeState.value.copy(amoledPureBlack = enabled)
         _themeState.value = updated
         PlaybackSessionStore.saveThemeSettings(getApplication(), updated)
+        MiniPlayerWidgetProvider.syncWidget(getApplication(), _currentTrack.value, _isPlaying.value)
     }
 
     fun setDynamicArtworkTint(enabled: Boolean) {

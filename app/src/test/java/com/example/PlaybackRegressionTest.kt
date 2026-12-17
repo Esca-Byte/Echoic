@@ -7,9 +7,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.MusicDatabase
 import com.example.data.local.PlaybackSessionStore
 import com.example.data.model.AudioQualitySettings
+import com.example.data.model.EqualizerState
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.SongItem
 import com.example.data.model.StreamingQualityMode
+import com.example.data.remote.GitHubUpdateChecker
 import com.example.data.repository.MusicRepository
 import com.example.service.PlaybackService
 import com.example.ui.viewmodel.PlayerViewModel
@@ -134,5 +136,38 @@ class PlaybackRegressionTest {
         val loaded = PlaybackSessionStore.loadAudioQualitySettings(app)
         MusicRepository.updateAudioQualitySettings(loaded, clearResolvedCache = false)
         assertEquals(settings, loaded)
+    }
+
+    @Test
+    fun audioDynamicsCrossfadeAndSpeed_persistRoundTrip() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val eq = EqualizerState(
+            isEnabled = true,
+            bassBoostStrength = 620,
+            activePreset = "Desi Bass",
+            crossfadeSeconds = 6,
+            gaplessPlayback = false,
+            loudnessNormalizationEnabled = true,
+            loudnessTargetGainMb = 500,
+            playbackSpeed = 1.25f,
+            playbackPitch = 1.05f
+        )
+        PlaybackSessionStore.saveAudioSettings(app, eq)
+        val loaded = PlaybackSessionStore.loadAudioSettings(app)
+        assertEquals(6, loaded.crossfadeSeconds)
+        assertFalse(loaded.gaplessPlayback)
+        assertTrue(loaded.loudnessNormalizationEnabled)
+        assertEquals(500, loaded.loudnessTargetGainMb)
+        assertEquals(1.25f, loaded.playbackSpeed, 0.001f)
+        assertEquals(1.05f, loaded.playbackPitch, 0.001f)
+    }
+
+    @Test
+    fun githubUpdateChecker_comparesSemanticVersionTagsAccurately() {
+        assertTrue(GitHubUpdateChecker.isVersionNewer("v1.1.0", "1.0"))
+        assertTrue(GitHubUpdateChecker.isVersionNewer("v2.0", "1.9.9"))
+        assertTrue(GitHubUpdateChecker.isVersionNewer("1.0.1", "1.0"))
+        assertFalse(GitHubUpdateChecker.isVersionNewer("v1.0.0", "1.0"))
+        assertFalse(GitHubUpdateChecker.isVersionNewer("v0.9.5", "1.0"))
     }
 }

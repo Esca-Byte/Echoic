@@ -15,7 +15,7 @@ import androidx.core.view.WindowCompat
 import com.example.data.model.AppThemeState
 
 @Composable
-fun SomifyTheme(
+fun EchoicTheme(
     themeState: AppThemeState = AppThemeState(),
     content: @Composable () -> Unit
 ) {
@@ -130,3 +130,9 @@ fun SomifyTheme(
         )
     }
 }
+
+@Composable
+fun SomifyTheme(
+    themeState: AppThemeState = AppThemeState(),
+    content: @Composable () -> Unit
+) = EchoicTheme(themeState = themeState, content = content)

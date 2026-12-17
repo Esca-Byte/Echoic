@@ -34,14 +34,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -74,9 +78,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppThemeState
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.AudioQualitySettings
 import com.example.data.model.EqualizerBand
 import com.example.data.model.EqualizerState
+import com.example.data.model.StorageBreakdownData
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.StudioThemePreset
 import com.example.ui.theme.AlabasterWhite
@@ -112,12 +118,24 @@ fun StudioEqualizerConsole(
     onApplyPreset: (String) -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit,
+    playbackSpeed: Float = equalizerState.playbackSpeed,
+    playbackPitch: Float = equalizerState.playbackPitch,
+    onSetCrossfadeSeconds: (Int) -> Unit = {},
+    onSetGaplessPlayback: (Boolean) -> Unit = {},
+    onSetLoudnessNormalizationEnabled: (Boolean) -> Unit = {},
+    onSetLoudnessTargetGainMb: (Int) -> Unit = {},
     themeState: AppThemeState = AppThemeState(),
     onSelectThemePreset: (StudioThemePreset) -> Unit = {},
     onSetAmoledPureBlack: (Boolean) -> Unit = {},
     onSetDynamicArtworkTint: (Boolean) -> Unit = {},
     audioQualitySettings: AudioQualitySettings = AudioQualitySettings(),
     onSelectStreamingQualityMode: (StreamingQualityMode) -> Unit = {},
+    storageBreakdown: StorageBreakdownData = StorageBreakdownData(),
+    onRefreshStorageBreakdown: () -> Unit = {},
+    onClearCache: () -> Unit = {},
+    appUpdateInfo: AppUpdateInfo = AppUpdateInfo(),
+    onCheckForUpdates: () -> Unit = {},
+    onOpenDrivingMode: () -> Unit = {},
     selectedTasteGenres: List<String> = emptyList(),
     onOpenTasteEditor: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
@@ -190,6 +208,15 @@ fun StudioEqualizerConsole(
                 }
             }
 
+            if (appUpdateInfo.isUpdateAvailable) {
+                item(key = "settings_update_banner_top") {
+                    AppUpdateCheckerCard(
+                        updateInfo = appUpdateInfo,
+                        onCheckForUpdates = onCheckForUpdates
+                    )
+                }
+            }
+
             item(key = "studio_appearance_themes") {
                 AppearanceAndThemesCard(
                     themeState = themeState,
@@ -203,6 +230,20 @@ fun StudioEqualizerConsole(
                 AudioQualityAndDataSaverCard(
                     settings = audioQualitySettings,
                     onSelectQualityMode = onSelectStreamingQualityMode
+                )
+            }
+
+            item(key = "studio_playback_dynamics_card") {
+                PlaybackAndDynamicsCard(
+                    equalizerState = equalizerState,
+                    playbackSpeed = playbackSpeed,
+                    playbackPitch = playbackPitch,
+                    onSetCrossfadeSeconds = onSetCrossfadeSeconds,
+                    onSetGaplessPlayback = onSetGaplessPlayback,
+                    onSetLoudnessNormEnabled = onSetLoudnessNormalizationEnabled,
+                    onSetLoudnessGainMb = onSetLoudnessTargetGainMb,
+                    onSetSpeed = onSetSpeed,
+                    onSetPitch = onSetPitch
                 )
             }
 
@@ -242,7 +283,7 @@ fun StudioEqualizerConsole(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Settings,
+                                    imageVector = Icons.Outlined.Equalizer,
                                     contentDescription = null,
                                     tint = if (equalizerState.isEnabled) ElectricMint else MutedSlate,
                                     modifier = Modifier.size(22.dp)
@@ -470,6 +511,116 @@ fun StudioEqualizerConsole(
                         onSetBandLevel = onSetBandLevel,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = SubtleBorder.copy(alpha = 0.6f)
+                    )
+
+                    // Bass Boost Strength Slider
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "BASS BOOST",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                ),
+                                color = AlabasterWhite
+                            )
+                            Text(
+                                text = "${equalizerState.bassBoostStrength / 10}%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = if (equalizerState.isEnabled) ElectricMint else MutedSlate
+                            )
+                        }
+                        Slider(
+                            value = equalizerState.bassBoostStrength.toFloat(),
+                            onValueChange = { onSetBassBoost(it.roundToInt()) },
+                            enabled = equalizerState.isEnabled,
+                            valueRange = 0f..1000f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = ElectricMint,
+                                activeTrackColor = ElectricMint,
+                                inactiveTrackColor = CarbonElevated
+                            ),
+                            modifier = Modifier.testTag("studio_bass_boost_slider")
+                        )
+                    }
+                }
+            }
+
+            // 3.5 Driving / Car Mode Launcher Card
+            item(key = "studio_driving_mode_card") {
+                Surface(
+                    color = CarbonSurface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(0.75.dp, SubtleBorder.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable(onClick = onOpenDrivingMode)
+                        .testTag("settings_driving_mode_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CyberCyan.copy(alpha = 0.14f))
+                                    .border(0.75.dp, CyberCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DirectionsCar,
+                                    contentDescription = null,
+                                    tint = CyberCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Driving / Car Mode",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = AlabasterWhite
+                                )
+                                Text(
+                                    text = "High-contrast oversized controls & one-tap Voice Search",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedSlate,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = "Launch Driving Mode",
+                            tint = CyberCyan
+                        )
+                    }
                 }
             }
 
@@ -566,6 +717,333 @@ fun StudioEqualizerConsole(
                         }
                     }
                 }
+            }
+
+            // 5. Storage & Cache Manager Card
+            item(key = "studio_storage_cache_card") {
+                StorageCacheManagerCard(
+                    storage = storageBreakdown,
+                    onRefreshStorage = onRefreshStorageBreakdown,
+                    onClearCache = onClearCache
+                )
+            }
+
+            // 6. GitHub Releases App Update Checker Card (when not already shown at top)
+            if (!appUpdateInfo.isUpdateAvailable) {
+                item(key = "studio_app_update_card") {
+                    AppUpdateCheckerCard(
+                        updateInfo = appUpdateInfo,
+                        onCheckForUpdates = onCheckForUpdates
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackAndDynamicsCard(
+    equalizerState: EqualizerState,
+    playbackSpeed: Float,
+    playbackPitch: Float,
+    onSetCrossfadeSeconds: (Int) -> Unit,
+    onSetGaplessPlayback: (Boolean) -> Unit,
+    onSetLoudnessNormEnabled: (Boolean) -> Unit,
+    onSetLoudnessGainMb: (Int) -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    onSetPitch: (Float) -> Unit
+) {
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(0.75.dp, SubtleBorder.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_playback_dynamics_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(CyberCyan.copy(alpha = 0.14f))
+                        .border(0.75.dp, CyberCyan.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        tint = CyberCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Playback & Audio Dynamics",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = "Loudness normalization, crossfade, gapless & speed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 0.6.dp, color = SubtleBorder.copy(alpha = 0.6f))
+
+            // Loudness Normalization (Audio Dynamics)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Loudness Normalization",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = "Balances quiet acoustic tracks & loud masters via Audio Dynamics",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+                }
+                Switch(
+                    checked = equalizerState.loudnessNormalizationEnabled,
+                    onCheckedChange = onSetLoudnessNormEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ThemeOnPrimary,
+                        checkedTrackColor = ElectricMint,
+                        uncheckedThumbColor = MutedSlate,
+                        uncheckedTrackColor = CarbonElevated,
+                        uncheckedBorderColor = SubtleBorder
+                    ),
+                    modifier = Modifier.testTag("settings_loudness_norm_switch")
+                )
+            }
+
+            if (equalizerState.loudnessNormalizationEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Normalization Level",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MutedSlate
+                        )
+                        Text(
+                            text = String.format(Locale.US, "+%.1f dB", equalizerState.loudnessTargetGainMb / 100f),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = ElectricMint
+                        )
+                    }
+                    Slider(
+                        value = equalizerState.loudnessTargetGainMb.toFloat(),
+                        onValueChange = { onSetLoudnessGainMb(it.roundToInt()) },
+                        valueRange = 0f..800f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = ElectricMint,
+                            activeTrackColor = ElectricMint,
+                            inactiveTrackColor = CarbonElevated
+                        ),
+                        modifier = Modifier.testTag("settings_loudness_gain_slider")
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 0.6.dp, color = SubtleBorder.copy(alpha = 0.6f))
+
+            // Crossfade Slider (0s - 12s)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Crossfade Transitions",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = if (equalizerState.crossfadeSeconds == 0) "Off" else "${equalizerState.crossfadeSeconds}s",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (equalizerState.crossfadeSeconds > 0) CyberCyan else MutedSlate
+                    )
+                }
+                Slider(
+                    value = equalizerState.crossfadeSeconds.toFloat(),
+                    onValueChange = { onSetCrossfadeSeconds(it.roundToInt()) },
+                    valueRange = 0f..12f,
+                    steps = 11,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CyberCyan,
+                        activeTrackColor = CyberCyan,
+                        inactiveTrackColor = CarbonElevated
+                    ),
+                    modifier = Modifier.testTag("settings_crossfade_slider")
+                )
+            }
+
+            // Gapless Playback Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Gapless Playback",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = "Seamless 0ms track transitions when crossfade is off",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+                }
+                Switch(
+                    checked = equalizerState.gaplessPlayback,
+                    onCheckedChange = onSetGaplessPlayback,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ThemeOnPrimary,
+                        checkedTrackColor = CyberCyan,
+                        uncheckedThumbColor = MutedSlate,
+                        uncheckedTrackColor = CarbonElevated,
+                        uncheckedBorderColor = SubtleBorder
+                    ),
+                    modifier = Modifier.testTag("settings_gapless_switch")
+                )
+            }
+
+            HorizontalDivider(thickness = 0.6.dp, color = SubtleBorder.copy(alpha = 0.6f))
+
+            // Playback Speed & Pitch
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Speed,
+                            contentDescription = null,
+                            tint = ElectricMint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Playback Speed",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = AlabasterWhite
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "%.2fx", playbackSpeed),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (abs(playbackSpeed - 1f) > 0.02f) ElectricMint else MutedSlate
+                        )
+                        if (abs(playbackSpeed - 1f) > 0.02f || abs(playbackPitch - 1f) > 0.02f) {
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ElectricMint,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .background(ElectricMint.copy(alpha = 0.14f))
+                                    .clickable {
+                                        onSetSpeed(1.0f)
+                                        onSetPitch(1.0f)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Slider(
+                    value = playbackSpeed,
+                    onValueChange = { onSetSpeed((it * 20f).roundToInt() / 20f) },
+                    valueRange = 0.5f..2.0f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ElectricMint,
+                        activeTrackColor = ElectricMint,
+                        inactiveTrackColor = CarbonElevated
+                    ),
+                    modifier = Modifier.testTag("settings_speed_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Pitch Shift",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.2fx", playbackPitch),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (abs(playbackPitch - 1f) > 0.02f) CyberCyan else MutedSlate
+                    )
+                }
+                Slider(
+                    value = playbackPitch,
+                    onValueChange = { onSetPitch((it * 20f).roundToInt() / 20f) },
+                    valueRange = 0.75f..1.5f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = CyberCyan,
+                        activeTrackColor = CyberCyan,
+                        inactiveTrackColor = CarbonElevated
+                    ),
+                    modifier = Modifier.testTag("settings_pitch_slider")
+                )
             }
         }
     }
@@ -785,7 +1263,7 @@ private fun StudioVerticalFaderChannel(
     val dbValue = band.currentLevelMb / 100f
 
     Column(
-        modifier = modifier.padding(horizontal = 4.dp),
+        modifier = modifier.padding(horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -804,7 +1282,7 @@ private fun StudioVerticalFaderChannel(
             )
         ) {
             Text(
-                text = String.format(Locale.US, "%+.1fdB", dbValue),
+                text = String.format(Locale.US, "%+.0fdB", dbValue),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -816,15 +1294,17 @@ private fun StudioVerticalFaderChannel(
                 else AlabasterWhite.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
                 maxLines = 1,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
             )
         }
 
-        // Tactile Vertical Fader Track Canvas with Drag & Tap Gestures
+        // Tactile Vertical Fader Track Canvas with Drag & Tap Gestures (responsive width for 360dp phones)
         Box(
             modifier = Modifier
-                .width(48.dp)
-                .height(178.dp)
+                .fillMaxWidth()
+                .widthIn(min = 38.dp, max = 48.dp)
+                .height(176.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(PitchBlack.copy(alpha = 0.68f))
                 .border(0.75.dp, SubtleBorder.copy(alpha = 0.6f), RoundedCornerShape(16.dp))

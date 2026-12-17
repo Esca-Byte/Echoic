@@ -4,8 +4,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import androidx.annotation.OptIn
@@ -79,7 +82,11 @@ class PlaybackService : MediaSessionService() {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var dynamicsProcessing: DynamicsProcessing? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var isEqEnabled: Boolean = false
+    private var isLoudnessNormEnabled: Boolean = false
+    private var savedLoudnessGainMb: Int = 350
     private val savedBandLevelsMb = ShortArray(5) { idx ->
         when (idx) {
             0 -> 300
@@ -135,8 +142,10 @@ class PlaybackService : MediaSessionService() {
             }
         }
         savedBassBoostStrength = savedAudio.bassBoostStrength.toShort()
-        crossfadeSeconds = 0
-        gaplessPlaybackEnabled = true
+        crossfadeSeconds = savedAudio.crossfadeSeconds.coerceIn(0, 12)
+        gaplessPlaybackEnabled = savedAudio.gaplessPlayback
+        isLoudnessNormEnabled = savedAudio.loudnessNormalizationEnabled
+        savedLoudnessGainMb = savedAudio.loudnessTargetGainMb.coerceIn(0, 800)
 
         // Restore persisted queue/session if service started fresh (e.g. from widget or notification)
         if (activeServiceSong == null && serviceQueue.isEmpty()) {
@@ -199,6 +208,7 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 attachHardwareAudioEffects(audioSessionId)
+                attachLoudnessNormalization(audioSessionId)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -331,8 +341,16 @@ class PlaybackService : MediaSessionService() {
 
         applyExoPlayerRepeatMode()
 
+        if (savedAudio.playbackSpeed != 1.0f || savedAudio.playbackPitch != 1.0f) {
+            player.playbackParameters = PlaybackParameters(
+                savedAudio.playbackSpeed.coerceIn(0.5f, 2.0f),
+                savedAudio.playbackPitch.coerceIn(0.75f, 1.5f)
+            )
+        }
+
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
             attachHardwareAudioEffects(player.audioSessionId)
+            attachLoudnessNormalization(player.audioSessionId)
         }
 
         startTransitionMonitorLoop()
@@ -836,6 +854,22 @@ class PlaybackService : MediaSessionService() {
                         stopSelf()
                     } else {
                         handleBackgroundSkipNext(autoTriggered = false)
+                    }
+                }
+            }
+            MiniPlayerWidgetProvider.ACTION_WIDGET_PREVIOUS -> {
+                if (::player.isInitialized) {
+                    if (activeServiceSong == null && serviceQueue.isEmpty()) {
+                        PlaybackSessionStore.loadSession(applicationContext)?.let { saved ->
+                            serviceQueue = saved.queue
+                            activeServiceSong = saved.currentTrack
+                            isServiceShuffled = saved.isShuffled
+                        }
+                    }
+                    if (activeServiceSong == null && serviceQueue.isEmpty() && player.mediaItemCount == 0) {
+                        stopSelf()
+                    } else {
+                        handleBackgroundSkipPrevious()
                     }
                 }
             }
@@ -1462,10 +1496,101 @@ class PlaybackService : MediaSessionService() {
             }
             bassBoost = null
         }
-        runCatching {
-            if (::player.isInitialized) {
-                player.playbackParameters = PlaybackParameters(1.0f, 1.0f)
+    }
+
+    /**
+     * Loudness Normalization (Audio Dynamics):
+     * Uses Android 9+ DynamicsProcessing (single-band gentle MBC compressor + limiter + makeup gain)
+     * to bring quiet acoustic tracks up while preventing loud masters from clipping.
+     * Falls back cleanly to LoudnessEnhancer on API 26-27 or OEM devices where DynamicsProcessing fails.
+     */
+    private fun attachLoudnessNormalization(audioSessionId: Int) {
+        if (!isLoudnessNormEnabled) {
+            releaseLoudnessNormalization()
+            return
+        }
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
+        releaseLoudnessNormalization()
+
+        val gainDb = (savedLoudnessGainMb.coerceIn(0, 800) / 100f).coerceIn(0f, 8f)
+        var attachedWithDynamics = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                val config = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2,
+                    false, 0,
+                    true, 1,
+                    false, 0,
+                    true
+                ).build()
+
+                val dp = DynamicsProcessing(0, audioSessionId, config).apply {
+                    setInputGainAllChannelsTo(gainDb * 0.65f)
+
+                    val mbc = DynamicsProcessing.Mbc(true, true, 1)
+                    val band = DynamicsProcessing.MbcBand(
+                        /* enabled = */ true,
+                        /* cutoffFrequency = */ 20_000f,
+                        /* attackTime = */ 12f,
+                        /* releaseTime = */ 180f,
+                        /* ratio = */ 2.4f,
+                        /* threshold = */ -18f,
+                        /* kneeWidth = */ 6f,
+                        /* noiseGateThreshold = */ -70f,
+                        /* expanderRatio = */ 1.0f,
+                        /* preGain = */ gainDb * 0.45f,
+                        /* postGain = */ 0.5f
+                    )
+                    mbc.setBand(0, band)
+                    setMbcAllChannelsTo(mbc)
+
+                    val limiter = DynamicsProcessing.Limiter(
+                        /* inUse = */ true,
+                        /* enabled = */ true,
+                        /* linkGroup = */ 0,
+                        /* attackTime = */ 2f,
+                        /* releaseTime = */ 60f,
+                        /* ratio = */ 10f,
+                        /* threshold = */ -1.5f,
+                        /* postGain = */ 0f
+                    )
+                    setLimiterAllChannelsTo(limiter)
+                    enabled = true
+                }
+                dynamicsProcessing = dp
+                attachedWithDynamics = true
             }
+        }
+
+        if (!attachedWithDynamics) {
+            runCatching {
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+                    setTargetGain(savedLoudnessGainMb.coerceIn(0, 800))
+                    enabled = true
+                }
+            }
+        }
+    }
+
+    private fun releaseLoudnessNormalization() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                dynamicsProcessing?.let { dp ->
+                    dp.enabled = false
+                    dp.release()
+                }
+            }
+            dynamicsProcessing = null
+        }
+        runCatching {
+            loudnessEnhancer?.let { le ->
+                le.setTargetGain(0)
+                le.enabled = false
+                le.release()
+            }
+            loudnessEnhancer = null
         }
     }
 
@@ -1513,6 +1638,9 @@ class PlaybackService : MediaSessionService() {
                 .add(SessionCommand(CMD_SET_AUTO_QUEUE_RADIO, Bundle.EMPTY))
                 .add(SessionCommand(CMD_CANCEL_PENDING_LOAD, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_REPEAT_MODE, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_CROSSFADE_SECONDS, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_GAPLESS_PLAYBACK, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_LOUDNESS_NORMALIZATION, Bundle.EMPTY))
                 .build()
 
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
@@ -1656,6 +1784,22 @@ class PlaybackService : MediaSessionService() {
                         disableAndReleaseHardwareAudioEffects()
                     }
                 }
+                CMD_SET_CROSSFADE_SECONDS -> {
+                    crossfadeSeconds = args.getInt(ARG_CROSSFADE_SECONDS, 0).coerceIn(0, 12)
+                    if (crossfadeSeconds == 0) {
+                        cancelActiveCrossfade()
+                    }
+                    refreshGaplessMediaQueue()
+                }
+                CMD_SET_GAPLESS_PLAYBACK -> {
+                    gaplessPlaybackEnabled = args.getBoolean(ARG_GAPLESS_ENABLED, true)
+                    refreshGaplessMediaQueue()
+                }
+                CMD_SET_LOUDNESS_NORMALIZATION -> {
+                    isLoudnessNormEnabled = args.getBoolean(ARG_LOUDNESS_ENABLED, false)
+                    savedLoudnessGainMb = args.getInt(ARG_LOUDNESS_GAIN_MB, 350).coerceIn(0, 800)
+                    attachLoudnessNormalization(player.audioSessionId)
+                }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -1695,6 +1839,7 @@ class PlaybackService : MediaSessionService() {
         serviceScope.cancel()
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
+        releaseLoudnessNormalization()
         mediaSession?.run {
             player.release()
             release()
@@ -1727,6 +1872,9 @@ class PlaybackService : MediaSessionService() {
         const val CMD_SET_AUTO_QUEUE_RADIO = "com.example.spiral.CMD_SET_AUTO_QUEUE_RADIO"
         const val CMD_CANCEL_PENDING_LOAD = "com.example.spiral.CMD_CANCEL_PENDING_LOAD"
         const val CMD_SET_REPEAT_MODE = "com.example.spiral.CMD_SET_REPEAT_MODE"
+        const val CMD_SET_CROSSFADE_SECONDS = "com.example.echoic.CMD_SET_CROSSFADE_SECONDS"
+        const val CMD_SET_GAPLESS_PLAYBACK = "com.example.echoic.CMD_SET_GAPLESS_PLAYBACK"
+        const val CMD_SET_LOUDNESS_NORMALIZATION = "com.example.echoic.CMD_SET_LOUDNESS_NORMALIZATION"
 
         const val ARG_BAND_INDEX = "arg_band_index"
         const val ARG_BAND_LEVEL = "arg_band_level"
@@ -1737,6 +1885,10 @@ class PlaybackService : MediaSessionService() {
         const val ARG_STOP_AFTER_CURRENT = "arg_stop_after_current"
         const val ARG_STOP_PLAYER = "arg_stop_player"
         const val ARG_REPEAT_MODE = "arg_repeat_mode"
+        const val ARG_CROSSFADE_SECONDS = "arg_crossfade_seconds"
+        const val ARG_GAPLESS_ENABLED = "arg_gapless_enabled"
+        const val ARG_LOUDNESS_ENABLED = "arg_loudness_enabled"
+        const val ARG_LOUDNESS_GAIN_MB = "arg_loudness_gain_mb"
 
         private const val EXTRA_SONG_ID = "extra_song_id"
         private const val EXTRA_SONG_TITLE = "extra_song_title"
@@ -1880,11 +2032,52 @@ class PlaybackService : MediaSessionService() {
         @Synchronized
         fun getOrCreateCache(context: Context): SimpleCache {
             simpleCacheInstance?.let { return it }
-            val cacheFolder = File(context.cacheDir, "somify_audio_lru_cache")
+            val cacheFolder = File(context.cacheDir, "echoic_audio_lru_cache")
+            val legacyFolder = File(context.cacheDir, "somify_audio_lru_cache")
+            if (legacyFolder.exists() && !cacheFolder.exists()) {
+                runCatching { legacyFolder.renameTo(cacheFolder) }
+            }
             val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)
             val databaseProvider = StandaloneDatabaseProvider(context.applicationContext)
             return SimpleCache(cacheFolder, evictor, databaseProvider).also {
                 simpleCacheInstance = it
+            }
+        }
+
+        @Synchronized
+        fun getAudioCacheSizeBytes(context: Context): Long {
+            val activeBytes = simpleCacheInstance?.cacheSpace
+            if (activeBytes != null && activeBytes >= 0L) return activeBytes
+            val folders = listOf(
+                File(context.cacheDir, "echoic_audio_lru_cache"),
+                File(context.cacheDir, "somify_audio_lru_cache")
+            )
+            return folders.sumOf { folder ->
+                if (folder.exists()) {
+                    folder.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                } else {
+                    0L
+                }
+            }
+        }
+
+        @Synchronized
+        fun clearAudioCache(context: Context) {
+            val activeCache = simpleCacheInstance
+            if (activeCache != null) {
+                val keys = runCatching { activeCache.keys.toList() }.getOrDefault(emptyList())
+                keys.forEach { key ->
+                    runCatching { activeCache.removeResource(key) }
+                }
+            } else {
+                listOf(
+                    File(context.cacheDir, "echoic_audio_lru_cache"),
+                    File(context.cacheDir, "somify_audio_lru_cache")
+                ).forEach { folder ->
+                    if (folder.exists()) {
+                        runCatching { folder.deleteRecursively() }
+                    }
+                }
             }
         }
     }

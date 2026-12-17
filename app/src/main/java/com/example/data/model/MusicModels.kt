@@ -103,12 +103,15 @@ enum class PlayerRepeatMode {
     ONE
 }
 
-enum class BottomNavTab(val label: String) {
+enum class BottomNavTab(
+    val label: String,
+    val shortLabel: String = label
+) {
     HOME("Home"),
     SEARCH("Search"),
     LIBRARY("Library"),
     DOWNLOADS("Downloads"),
-    SETTINGS("Settings & EQ")
+    SETTINGS("Settings & EQ", "Settings")
 }
 
 enum class SearchFilterType(val label: String) {
@@ -157,7 +160,13 @@ data class EqualizerState(
     val bands: List<EqualizerBand> = defaultEqBands(),
     val bassBoostStrength: Int = 250, // 0..1000
     val activePreset: String = "Studio Warmth",
-    val autoQueueRadio: Boolean = true
+    val autoQueueRadio: Boolean = true,
+    val crossfadeSeconds: Int = 0, // 0..12 seconds
+    val gaplessPlayback: Boolean = true,
+    val loudnessNormalizationEnabled: Boolean = false,
+    val loudnessTargetGainMb: Int = 350, // 0..800 mB boost with dynamics limiting
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f
 )
 
 fun defaultEqBands(): List<EqualizerBand> = listOf(
@@ -342,5 +351,29 @@ data class PendingSharedMedia(
     val platform: String,
     val kind: SharedLinkKind,
     val isProcessing: Boolean = false
+)
+
+@Immutable
+data class StorageBreakdownData(
+    val audioCacheBytes: Long = 0L,
+    val artworkCacheBytes: Long = 0L,
+    val offlineDownloadsBytes: Long = 0L,
+    val isMeasuring: Boolean = false,
+    val isClearingCache: Boolean = false
+) {
+    val clearableCacheBytes: Long get() = audioCacheBytes + artworkCacheBytes
+}
+
+@Immutable
+data class AppUpdateInfo(
+    val currentVersionName: String = "1.0",
+    val latestVersionTag: String = "",
+    val releaseTitle: String = "",
+    val releaseNotes: String = "",
+    val releaseUrl: String = "https://github.com/Esca-Byte/Echoic/releases",
+    val isUpdateAvailable: Boolean = false,
+    val isChecking: Boolean = false,
+    val hasChecked: Boolean = false,
+    val errorMessage: String? = null
 )
 

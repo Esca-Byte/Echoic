@@ -22,7 +22,7 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.ui.screens.HomeScreen
-import com.example.ui.theme.SomifyTheme
+import com.example.ui.theme.EchoicTheme
 import com.example.ui.viewmodel.PlayerViewModel
 
 class MainActivity : ComponentActivity() {
@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeState by playerViewModel.themeState.collectAsStateWithLifecycle()
-            SomifyTheme(themeState = themeState) {
+            EchoicTheme(themeState = themeState) {
                 // Request POST_NOTIFICATIONS permission on Android 13+ for lock-screen & notification media controls
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -133,8 +133,13 @@ class MainActivity : ComponentActivity() {
                     .build()
             }
             .diskCache {
+                val targetDir = applicationContext.cacheDir.resolve("echoic_artwork_cache")
+                val legacyDir = applicationContext.cacheDir.resolve("somify_artwork_cache")
+                if (legacyDir.exists() && !targetDir.exists()) {
+                    runCatching { legacyDir.renameTo(targetDir) }
+                }
                 DiskCache.Builder()
-                    .directory(applicationContext.cacheDir.resolve("somify_artwork_cache"))
+                    .directory(targetDir)
                     .maxSizeBytes(120L * 1024L * 1024L) // 120MB dedicated artwork disk cache
                     .build()
             }

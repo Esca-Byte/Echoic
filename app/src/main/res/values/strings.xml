@@ -3,6 +3,7 @@
     <string name="search_placeholder">Search songs, artists, or albums…</string>
     <string name="clear_search">Clear search</string>
     <string name="play_pause_cd">Play or Pause</string>
+    <string name="prev_track_cd">Previous Track</string>
     <string name="next_track_cd">Skip to Next Track</string>
     <string name="favorite_cd">Toggle Favorite</string>
     <string name="add_to_queue_cd">Add to Queue</string>

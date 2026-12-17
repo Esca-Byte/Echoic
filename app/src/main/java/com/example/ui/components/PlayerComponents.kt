@@ -74,11 +74,13 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.AllInclusive
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.Equalizer
@@ -91,6 +93,7 @@ import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Tune
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.material3.AlertDialog
@@ -1158,13 +1161,18 @@ fun ExpandedPlayerSheet(
     onToggleKaraokeMode: () -> Unit = {},
     onStartSongRadio: () -> Unit = {},
     onSaveQueueAsPlaylist: (String) -> Unit = {},
+    onSetLoudnessNormalizationEnabled: (Boolean) -> Unit = {},
+    onSetLoudnessTargetGainMb: (Int) -> Unit = {},
+    onOpenDrivingMode: () -> Unit = {},
     autoQueuedIds: Set<String> = emptySet(),
     isRefillingAutoQueue: Boolean = false
 ) {
     BackHandler(onBack = onCollapse)
 
+    val context = LocalContext.current
     var selectedTab by remember { mutableStateOf(ExpandedPlayerTab.CONTROLS) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showQuickAudioSheet by remember { mutableStateOf(false) }
     val (ambientPrimary, ambientSecondary) = rememberDynamicArtworkGlow(currentTrack.artworkUrl)
 
     val reduceMotion = LocalMotionConfig.current.reduceMotion
@@ -1345,7 +1353,8 @@ fun ExpandedPlayerSheet(
                         )
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
+                                .minimumInteractiveComponentSize()
+                                .size(40.dp)
                                 .graphicsLayer {
                                     scaleX = tabScale
                                     scaleY = tabScale
@@ -1363,7 +1372,7 @@ fun ExpandedPlayerSheet(
                         ) {
                             Icon(
                                 imageVector = when (tab) {
-                                    ExpandedPlayerTab.CONTROLS -> Icons.Outlined.Equalizer
+                                    ExpandedPlayerTab.CONTROLS -> Icons.Outlined.Album
                                     ExpandedPlayerTab.QUEUE -> Icons.AutoMirrored.Outlined.QueueMusic
                                     ExpandedPlayerTab.LYRICS -> Icons.Outlined.Lyrics
                                 },
@@ -1440,6 +1449,10 @@ fun ExpandedPlayerSheet(
                 ) { activeTab ->
                     when (activeTab) {
                         ExpandedPlayerTab.CONTROLS -> {
+                            val hasActiveAudioDsp = equalizerState.isEnabled ||
+                                equalizerState.loudnessNormalizationEnabled ||
+                                abs(playbackSpeed - 1.0f) > 0.02f ||
+                                abs(playbackPitch - 1.0f) > 0.02f
                             PlayerControlsTabContent(
                                 currentTrack = currentTrack,
                                 isPlaying = isPlaying,
@@ -1449,6 +1462,7 @@ fun ExpandedPlayerSheet(
                                 isLyricsLoading = isLyricsLoading,
                                 isDownloaded = isTrackDownloaded,
                                 isDownloading = isTrackDownloading,
+                                isAudioDspActive = hasActiveAudioDsp,
                                 frostedFill = frostedFill,
                                 frostedBorder = frostedBorder,
                                 onSkipNext = onSkipNext,
@@ -1457,7 +1471,30 @@ fun ExpandedPlayerSheet(
                                 onToggleFavorite = { onToggleFavorite(currentTrack) },
                                 onToggleDownload = onToggleDownloadTrack,
                                 onAddToPlaylist = onOpenAddToPlaylist,
-                                onOpenArtist = { onOpenArtist(currentTrack.artist) }
+                                onOpenArtist = { onOpenArtist(currentTrack.artist) },
+                                onOpenAlbum = {
+                                    val albumLabel = currentTrack.albumName.trim()
+                                    if (albumLabel.isNotBlank() && !albumLabel.equals("Single", ignoreCase = true)) {
+                                        onCollapse()
+                                        onOpenAlbum(albumLabel, currentTrack.artist, currentTrack.artworkUrl)
+                                    } else {
+                                        onCollapse()
+                                        onOpenArtist(currentTrack.artist)
+                                    }
+                                },
+                                onOpenQuickAudio = { showQuickAudioSheet = true },
+                                onOpenDrivingMode = onOpenDrivingMode,
+                                onShareTrack = {
+                                    val shareText = "Listening to \"${currentTrack.title}\" by ${currentTrack.artist} on Echoic"
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, currentTrack.title)
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Song"))
+                                    }
+                                }
                             )
                         }
                         ExpandedPlayerTab.QUEUE -> {
@@ -1527,6 +1564,22 @@ fun ExpandedPlayerSheet(
                 showSleepTimerSheet = false
             },
             onDismiss = { showSleepTimerSheet = false }
+        )
+    }
+
+    if (showQuickAudioSheet) {
+        QuickAudioControlsBottomSheet(
+            equalizerState = equalizerState,
+            playbackSpeed = playbackSpeed,
+            playbackPitch = playbackPitch,
+            onSetEqEnabled = onSetEqualizerEnabled,
+            onApplyEqPreset = onApplyEqPreset,
+            onSetBassBoost = onSetBassBoost,
+            onSetPlaybackSpeed = onSetPlaybackSpeed,
+            onSetPlaybackPitch = onSetPlaybackPitch,
+            onSetLoudnessNormEnabled = onSetLoudnessNormalizationEnabled,
+            onSetLoudnessGainMb = onSetLoudnessTargetGainMb,
+            onDismiss = { showQuickAudioSheet = false }
         )
     }
 }
@@ -1664,6 +1717,7 @@ private fun PlayerControlsTabContent(
     isLyricsLoading: Boolean,
     isDownloaded: Boolean,
     isDownloading: Boolean,
+    isAudioDspActive: Boolean,
     frostedFill: Color,
     frostedBorder: Color,
     onSkipNext: () -> Unit,
@@ -1672,7 +1726,11 @@ private fun PlayerControlsTabContent(
     onToggleFavorite: () -> Unit,
     onToggleDownload: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    onOpenArtist: () -> Unit
+    onOpenArtist: () -> Unit,
+    onOpenAlbum: () -> Unit,
+    onOpenQuickAudio: () -> Unit,
+    onOpenDrivingMode: () -> Unit,
+    onShareTrack: () -> Unit
 ) {
     val reduceMotion = LocalMotionConfig.current.reduceMotion
     val coroutineScope = rememberCoroutineScope()
@@ -1704,8 +1762,8 @@ private fun PlayerControlsTabContent(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val reservedBelowArt = if (hasLyricsSlot) 166.dp else 96.dp
-        val maxArtSide = (maxHeight - reservedBelowArt).coerceAtLeast(160.dp)
+        val reservedBelowArt = if (hasLyricsSlot) 210.dp else 148.dp
+        val maxArtSide = (maxHeight - reservedBelowArt).coerceAtLeast(148.dp)
 
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1810,8 +1868,8 @@ private fun PlayerControlsTabContent(
                 )
             }
 
-            // 2. Song Title, Artist Link & 3 Circular Action Buttons (Follow-Through settle)
-            Box(
+            // 2. Full-Width Song Title + Artist + Favorite, followed by Sleek Utility Action Strip
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -1819,7 +1877,7 @@ private fun PlayerControlsTabContent(
                         translationY = metadataFollowOffset.value
                         alpha = metadataFollowAlpha.value
                     },
-                contentAlignment = Alignment.Center
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1829,20 +1887,20 @@ private fun PlayerControlsTabContent(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 14.dp)
+                            .padding(end = 12.dp)
                     ) {
                         Text(
                             text = currentTrack.title,
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 23.sp
+                                fontSize = 22.sp
                             ),
                             color = AlabasterWhite,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1857,7 +1915,7 @@ private fun PlayerControlsTabContent(
                                 imageVector = Icons.Outlined.Person,
                                 contentDescription = "Open Artist Hub",
                                 tint = SunsetCoral,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = currentTrack.artist,
@@ -1872,74 +1930,122 @@ private fun PlayerControlsTabContent(
                         }
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FrostedGlassCircleIconButton(
-                            icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
-                            contentDescription = "Add to Playlist",
-                            onClick = onAddToPlaylist,
-                            size = 44.dp,
-                            iconSize = 21.dp,
-                            containerColor = frostedFill,
-                            borderColor = frostedBorder,
-                            modifier = Modifier.testTag("expanded_add_to_playlist_button")
-                        )
+                    AnimatedFavoriteButton(
+                        isFavorite = currentTrack.isFavorite,
+                        onClick = onToggleFavorite,
+                        contentDescription = "Favorite",
+                        size = 44.dp,
+                        iconSize = 21.dp,
+                        activeTint = SunsetCoral,
+                        inactiveTint = AlabasterWhite,
+                        containerColor = frostedFill,
+                        modifier = Modifier.testTag("expanded_favorite_button")
+                    )
+                }
 
-                        if (isDownloading) {
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(frostedFill)
-                                    .border(0.85.dp, ElectricMint.copy(alpha = 0.65f), CircleShape)
-                                    .clickable(onClick = onToggleDownload)
-                                    .testTag("expanded_download_cancel_button"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    color = ElectricMint,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Cancel download",
-                                    tint = AlabasterWhite,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                            }
-                        } else {
-                            FrostedGlassCircleIconButton(
-                                icon = if (isDownloaded) Icons.Outlined.DownloadDone else Icons.Outlined.Download,
-                                contentDescription = if (isDownloaded) "Downloaded for Offline" else "Download for Offline",
-                                onClick = onToggleDownload,
-                                size = 44.dp,
-                                iconSize = 20.dp,
-                                isActive = isDownloaded,
-                                activeTint = CyberCyan,
-                                inactiveTint = AlabasterWhite,
-                                containerColor = frostedFill,
-                                borderColor = frostedBorder,
-                                modifier = Modifier.testTag("expanded_download_button")
+                // Utility Action Strip: Quick Audio | Download | Playlist | Album | Driving Mode | Share
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FrostedGlassCircleIconButton(
+                        icon = Icons.Outlined.Tune,
+                        contentDescription = "Audio EQ, Speed & Loudness",
+                        onClick = onOpenQuickAudio,
+                        size = 42.dp,
+                        iconSize = 19.dp,
+                        isActive = isAudioDspActive,
+                        activeTint = ElectricMint,
+                        inactiveTint = AlabasterWhite,
+                        containerColor = frostedFill,
+                        borderColor = frostedBorder,
+                        modifier = Modifier.testTag("expanded_quick_audio_button")
+                    )
+
+                    if (isDownloading) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(frostedFill)
+                                .border(0.85.dp, ElectricMint.copy(alpha = 0.65f), CircleShape)
+                                .clickable(onClick = onToggleDownload)
+                                .testTag("expanded_download_cancel_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = ElectricMint,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Cancel download",
+                                tint = AlabasterWhite,
+                                modifier = Modifier.size(11.dp)
                             )
                         }
-
-                        // Upgraded with full Anticipation + Exaggeration + 8-dot Secondary Action shimmer burst
-                        AnimatedFavoriteButton(
-                            isFavorite = currentTrack.isFavorite,
-                            onClick = onToggleFavorite,
-                            contentDescription = "Favorite",
-                            size = 44.dp,
-                            iconSize = 20.dp,
-                            activeTint = SunsetCoral,
+                    } else {
+                        FrostedGlassCircleIconButton(
+                            icon = if (isDownloaded) Icons.Outlined.DownloadDone else Icons.Outlined.Download,
+                            contentDescription = if (isDownloaded) "Downloaded for Offline" else "Download for Offline",
+                            onClick = onToggleDownload,
+                            size = 42.dp,
+                            iconSize = 19.dp,
+                            isActive = isDownloaded,
+                            activeTint = CyberCyan,
                             inactiveTint = AlabasterWhite,
                             containerColor = frostedFill,
-                            modifier = Modifier.testTag("expanded_favorite_button")
+                            borderColor = frostedBorder,
+                            modifier = Modifier.testTag("expanded_download_button")
                         )
                     }
+
+                    FrostedGlassCircleIconButton(
+                        icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                        contentDescription = "Add to Playlist",
+                        onClick = onAddToPlaylist,
+                        size = 42.dp,
+                        iconSize = 20.dp,
+                        containerColor = frostedFill,
+                        borderColor = frostedBorder,
+                        modifier = Modifier.testTag("expanded_add_to_playlist_button")
+                    )
+
+                    FrostedGlassCircleIconButton(
+                        icon = Icons.Outlined.Album,
+                        contentDescription = "Go to Album",
+                        onClick = onOpenAlbum,
+                        size = 42.dp,
+                        iconSize = 19.dp,
+                        containerColor = frostedFill,
+                        borderColor = frostedBorder,
+                        modifier = Modifier.testTag("expanded_open_album_button")
+                    )
+
+                    FrostedGlassCircleIconButton(
+                        icon = Icons.Outlined.DirectionsCar,
+                        contentDescription = "Driving Mode",
+                        onClick = onOpenDrivingMode,
+                        size = 42.dp,
+                        iconSize = 19.dp,
+                        containerColor = frostedFill,
+                        borderColor = frostedBorder,
+                        modifier = Modifier.testTag("expanded_driving_mode_button")
+                    )
+
+                    FrostedGlassCircleIconButton(
+                        icon = Icons.Outlined.Share,
+                        contentDescription = "Share Song",
+                        onClick = onShareTrack,
+                        size = 42.dp,
+                        iconSize = 18.dp,
+                        containerColor = frostedFill,
+                        borderColor = frostedBorder,
+                        modifier = Modifier.testTag("expanded_share_track_button")
+                    )
                 }
             }
         }

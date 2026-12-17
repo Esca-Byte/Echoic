@@ -113,9 +113,16 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.ArrowDownward
@@ -143,6 +150,7 @@ import com.example.data.model.SongItem
 import com.example.data.model.TimeOfDayShelfData
 import com.example.data.model.TrackSortOrder
 import com.example.ui.components.AnimatedFavoriteButton
+import com.example.ui.components.DrivingModeOverlay
 import com.example.ui.components.EchoicReplayBottomSheet
 import com.example.ui.components.ExpandedPlayerSheet
 import com.example.ui.components.MiniPlayer
@@ -199,6 +207,7 @@ fun HomeScreen(
     val selectedAlbumDetail by viewModel.selectedAlbumDetail.collectAsStateWithLifecycle()
     val pendingSharedMedia by viewModel.pendingSharedMedia.collectAsStateWithLifecycle()
     val isPlayerExpanded by viewModel.isPlayerExpanded.collectAsStateWithLifecycle()
+    val isDrivingModeActive by viewModel.isDrivingModeActive.collectAsStateWithLifecycle()
     val statusBannerMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
     val hasCompletedOnboarding by viewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
     val isEditingTaste by viewModel.isEditingTaste.collectAsStateWithLifecycle()
@@ -291,7 +300,7 @@ fun HomeScreen(
                         }
                     }
 
-                    SomifyBottomNavigationBar(
+                    EchoicBottomNavigationBar(
                         selectedTab = selectedBottomTab,
                         onSelectTab = { tab ->
                             viewModel.closeAlbumDetail()
@@ -573,6 +582,18 @@ fun HomeScreen(
         }
 
         AnimatedVisibility(
+            visible = isDrivingModeActive,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150))
+        ) {
+            DrivingModeOverlayBridge(
+                viewModel = viewModel,
+                activeSong = currentTrack,
+                isPlaying = isPlaying
+            )
+        }
+
+        AnimatedVisibility(
             visible = showTasteScreen,
             enter = fadeIn(),
             exit = fadeOut() + slideOutVertically { it / 6 }
@@ -641,6 +662,7 @@ private fun HomeTabBridge(
         onToggleFavorite = viewModel::toggleFavorite,
         onClearRecentlyPlayed = viewModel::clearRecentlyPlayedSongs,
         onOpenSearchTab = { viewModel.selectBottomTab(BottomNavTab.SEARCH) },
+        onOpenDrivingMode = { viewModel.setDrivingModeActive(true) },
         onOpenArtist = viewModel::openArtistHub,
         onOpenTasteEditor = viewModel::openTasteEditor
     )
@@ -836,9 +858,17 @@ private fun SettingsTabBridge(
     innerPadding: PaddingValues
 ) {
     val equalizerState by viewModel.equalizerState.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val playbackPitch by viewModel.playbackPitch.collectAsStateWithLifecycle()
     val themeState by viewModel.themeState.collectAsStateWithLifecycle()
     val audioQualitySettings by viewModel.audioQualitySettings.collectAsStateWithLifecycle()
+    val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
+    val appUpdateInfo by viewModel.appUpdateInfo.collectAsStateWithLifecycle()
     val selectedTasteGenres by viewModel.selectedTasteGenres.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshStorageBreakdown()
+    }
 
     StudioEqualizerConsole(
         equalizerState = equalizerState,
@@ -849,12 +879,24 @@ private fun SettingsTabBridge(
         onApplyPreset = viewModel::applyEqualizerPreset,
         onSetSpeed = viewModel::setPlaybackSpeed,
         onSetPitch = viewModel::setPlaybackPitch,
+        playbackSpeed = playbackSpeed,
+        playbackPitch = playbackPitch,
+        onSetCrossfadeSeconds = viewModel::setCrossfadeSeconds,
+        onSetGaplessPlayback = viewModel::setGaplessPlayback,
+        onSetLoudnessNormalizationEnabled = viewModel::setLoudnessNormalizationEnabled,
+        onSetLoudnessTargetGainMb = viewModel::setLoudnessTargetGainMb,
         themeState = themeState,
         onSelectThemePreset = viewModel::selectThemePreset,
         onSetAmoledPureBlack = viewModel::setAmoledPureBlack,
         onSetDynamicArtworkTint = viewModel::setDynamicArtworkTint,
         audioQualitySettings = audioQualitySettings,
         onSelectStreamingQualityMode = viewModel::setStreamingQualityMode,
+        storageBreakdown = storageBreakdown,
+        onRefreshStorageBreakdown = viewModel::refreshStorageBreakdown,
+        onClearCache = viewModel::clearStreamingAndArtworkCache,
+        appUpdateInfo = appUpdateInfo,
+        onCheckForUpdates = { viewModel.checkForAppUpdates(userInitiated = true) },
+        onOpenDrivingMode = { viewModel.setDrivingModeActive(true) },
         selectedTasteGenres = selectedTasteGenres,
         onOpenTasteEditor = viewModel::openTasteEditor,
         listState = listState
@@ -926,6 +968,12 @@ private fun PlaylistDetailOverlayBridge(
         },
         onRemoveTrack = { song ->
             viewModel.removeTrackFromPlaylist(activePlaylist.id, song.id)
+        },
+        onRemoveTracksBatch = { songIds ->
+            viewModel.removeTracksFromPlaylist(activePlaylist.id, songIds)
+        },
+        onDownloadSelectedTracks = { selectedSongs ->
+            viewModel.downloadEntireCollection(activePlaylist.title, selectedSongs)
         },
         onMoveTrack = { fromIdx, toIdx ->
             viewModel.moveTrackInPlaylist(activePlaylist.id, fromIdx, toIdx)
@@ -1176,15 +1224,46 @@ private fun ExpandedPlayerStateBridge(
         onSetEqualizerEnabled = viewModel::setEqualizerEnabled,
         onSetEqualizerBand = viewModel::setEqualizerBandLevel,
         onSetBassBoost = viewModel::setBassBoostStrength,
-        onApplyEqPreset = viewModel::applyEqualizerPreset
+        onApplyEqPreset = viewModel::applyEqualizerPreset,
+        onSetLoudnessNormalizationEnabled = viewModel::setLoudnessNormalizationEnabled,
+        onSetLoudnessTargetGainMb = viewModel::setLoudnessTargetGainMb,
+        onOpenDrivingMode = { viewModel.setDrivingModeActive(true) }
+    )
+}
+
+@Composable
+private fun DrivingModeOverlayBridge(
+    viewModel: PlayerViewModel,
+    activeSong: SongItem?,
+    isPlaying: Boolean
+) {
+    val progressState = viewModel.progressMs.collectAsStateWithLifecycle()
+    val durationState = viewModel.durationMs.collectAsStateWithLifecycle()
+
+    DrivingModeOverlay(
+        currentTrack = activeSong,
+        isPlaying = isPlaying,
+        progressProvider = { progressState.value },
+        durationProvider = { durationState.value },
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onSkipPrevious = viewModel::skipPrevious,
+        onSkipNext = viewModel::skipNext,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onVoiceSearchQuery = { spoken ->
+            viewModel.setDrivingModeActive(false)
+            viewModel.selectBottomTab(BottomNavTab.SEARCH)
+            viewModel.onSearchQueryChange(spoken)
+            viewModel.submitSearchQuery(spoken)
+        },
+        onExitDrivingMode = { viewModel.setDrivingModeActive(false) }
     )
 }
 
 /**
- * Minimal Icon-Only Bottom Navigation Bar with Soft Tonal Circular Selection (No Text Labels)
+ * Clean Labeled Bottom Navigation Bar with Compact Tonal Pill Indicator
  */
 @Composable
-private fun SomifyBottomNavigationBar(
+private fun EchoicBottomNavigationBar(
     selectedTab: BottomNavTab,
     onSelectTab: (BottomNavTab) -> Unit
 ) {
@@ -1212,22 +1291,22 @@ private fun SomifyBottomNavigationBar(
                 }
 
                 val pillScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reduceMotion) 1.08f else if (isSelected) 1f else 0.94f,
+                    targetValue = if (isSelected && !reduceMotion) 1.04f else 1f,
                     animationSpec = MotionTokens.snappySpring(reduceMotion),
                     label = "bottomNavPillScale"
                 )
                 val iconScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reduceMotion) 1.10f else 1f,
+                    targetValue = if (isSelected && !reduceMotion) 1.06f else 1f,
                     animationSpec = MotionTokens.tactilePopSpring(reduceMotion),
                     label = "bottomNavIconScale"
                 )
                 val pillBgColor by animateColorAsState(
-                    targetValue = if (isSelected) ElectricMint.copy(alpha = 0.18f) else Color.Transparent,
+                    targetValue = if (isSelected) ElectricMint.copy(alpha = 0.16f) else Color.Transparent,
                     animationSpec = MotionTokens.microTween(reduceMotion),
                     label = "bottomNavPillBg"
                 )
                 val pillBorderColor by animateColorAsState(
-                    targetValue = if (isSelected) ElectricMint.copy(alpha = 0.62f) else Color.Transparent,
+                    targetValue = if (isSelected) ElectricMint.copy(alpha = 0.58f) else Color.Transparent,
                     animationSpec = MotionTokens.microTween(reduceMotion),
                     label = "bottomNavPillBorder"
                 )
@@ -1248,17 +1327,18 @@ private fun SomifyBottomNavigationBar(
                     icon = {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .width(46.dp)
+                                .height(28.dp)
                                 .graphicsLayer {
                                     scaleX = pillScale
                                     scaleY = pillScale
                                 }
-                                .clip(CircleShape)
+                                .clip(RoundedCornerShape(50))
                                 .background(pillBgColor)
                                 .border(
                                     width = if (isSelected) 0.85.dp else 0.dp,
                                     color = pillBorderColor,
-                                    shape = CircleShape
+                                    shape = RoundedCornerShape(50)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1267,7 +1347,7 @@ private fun SomifyBottomNavigationBar(
                                 contentDescription = tab.label,
                                 tint = iconTint,
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(20.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
@@ -1275,12 +1355,26 @@ private fun SomifyBottomNavigationBar(
                             )
                         }
                     },
-                    label = null,
-                    alwaysShowLabel = false,
+                    label = {
+                        Text(
+                            text = tab.shortLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = iconTint,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    alwaysShowLabel = true,
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = ElectricMint,
+                        selectedTextColor = ElectricMint,
                         indicatorColor = Color.Transparent,
-                        unselectedIconColor = MutedSlate
+                        unselectedIconColor = MutedSlate,
+                        unselectedTextColor = MutedSlate
                     ),
                     modifier = Modifier.testTag("bottom_nav_tab_${tab.name.lowercase()}")
                 )
@@ -1324,6 +1418,7 @@ private fun RichHomeTabContent(
     onToggleFavorite: (SongItem) -> Unit,
     onClearRecentlyPlayed: () -> Unit,
     onOpenSearchTab: () -> Unit,
+    onOpenDrivingMode: () -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
     onOpenTasteEditor: () -> Unit = {}
 ) {
@@ -1495,6 +1590,16 @@ private fun RichHomeTabContent(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SoftTonalCircleIconButton(
+                                icon = Icons.Filled.DirectionsCar,
+                                contentDescription = "Driving Mode",
+                                onClick = onOpenDrivingMode,
+                                size = 40.dp,
+                                iconSize = 19.dp,
+                                inactiveTint = CyberCyan,
+                                modifier = Modifier.testTag("home_driving_mode_button")
+                            )
+
                             SoftTonalCircleIconButton(
                                 icon = Icons.Outlined.Refresh,
                                 contentDescription = if (isHomeLoading) "Refreshing live playlists" else "Refresh live playlists",
@@ -2092,6 +2197,8 @@ private fun PlaylistDetailScreen(
     onToggleFavoritePlaylist: () -> Unit,
     onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
     onRemoveTrack: (SongItem) -> Unit = {},
+    onRemoveTracksBatch: (Set<String>) -> Unit = {},
+    onDownloadSelectedTracks: (List<SongItem>) -> Unit = {},
     onMoveTrack: (Int, Int) -> Unit = { _, _ -> },
     onPlaySong: (SongItem) -> Unit,
     onToggleFavorite: (SongItem) -> Unit,
@@ -2107,9 +2214,18 @@ private fun PlaylistDetailScreen(
     }
     var selectedSortOrder by remember { mutableStateOf(TrackSortOrder.DEFAULT) }
     var isEditMode by remember(playlist.id) { mutableStateOf(false) }
+    var isSelectionMode by remember(playlist.id) { mutableStateOf(false) }
+    var selectedTrackIds by remember(playlist.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var playlistSearchQuery by remember(playlist.id) { mutableStateOf("") }
     var showRenameDialog by remember(playlist.id) { mutableStateOf(false) }
-    val sortedTracks = remember(tracks, selectedSortOrder, downloadedSongIds, isEditMode) {
-        if (isEditMode) tracks else sortTracksByOrder(tracks, selectedSortOrder, downloadedSongIds)
+    val sortedTracks = remember(tracks, selectedSortOrder, downloadedSongIds, isEditMode, playlistSearchQuery) {
+        val base = if (isEditMode) tracks else sortTracksByOrder(tracks, selectedSortOrder, downloadedSongIds)
+        val q = playlistSearchQuery.trim().lowercase()
+        if (q.isEmpty()) base else base.filter {
+            it.title.lowercase().contains(q) ||
+                it.artist.lowercase().contains(q) ||
+                it.albumName.lowercase().contains(q)
+        }
     }
     val listState = rememberLazyListState()
 
@@ -2432,62 +2548,256 @@ private fun PlaylistDetailScreen(
                 }
             }
 
+            if (tracks.size >= 4 || playlistSearchQuery.isNotBlank()) {
+                item(key = "playlist_detail_search_bar", contentType = "playlist_search") {
+                    OutlinedTextField(
+                        value = playlistSearchQuery,
+                        onValueChange = { playlistSearchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Find in ${playlist.title}...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MutedSlate.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MutedSlate,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (playlistSearchQuery.isNotEmpty()) {
+                                SoftTonalCircleIconButton(
+                                    icon = Icons.Outlined.Clear,
+                                    contentDescription = "Clear playlist search",
+                                    onClick = { playlistSearchQuery = "" },
+                                    size = 32.dp,
+                                    iconSize = 16.dp,
+                                    containerColor = Color.Transparent
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = CarbonSurface,
+                            unfocusedContainerColor = CarbonSurface,
+                            focusedBorderColor = ElectricMint,
+                            unfocusedBorderColor = SubtleBorder.copy(alpha = 0.75f),
+                            focusedTextColor = AlabasterWhite,
+                            unfocusedTextColor = AlabasterWhite,
+                            cursorColor = ElectricMint
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("playlist_search_input")
+                    )
+                }
+            }
+
             if (tracks.size > 1 || (canEditTracks && tracks.isNotEmpty())) {
                 item(key = "playlist_detail_sort_chips", contentType = "sort_chips_row") {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (canEditTracks && tracks.isNotEmpty()) {
-                            Surface(
-                                color = if (isEditMode) ElectricMint.copy(alpha = 0.18f) else CarbonSurface,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .border(
-                                        width = 0.75.dp,
-                                        color = if (isEditMode) ElectricMint else SubtleBorder,
-                                        shape = RoundedCornerShape(50)
-                                    )
-                                    .clickable {
-                                        if (!isEditMode) {
-                                            selectedSortOrder = TrackSortOrder.DEFAULT
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (canEditTracks && tracks.isNotEmpty()) {
+                                Surface(
+                                    color = if (isEditMode) ElectricMint.copy(alpha = 0.18f) else CarbonSurface,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .border(
+                                            width = 0.75.dp,
+                                            color = if (isEditMode) ElectricMint else SubtleBorder,
+                                            shape = RoundedCornerShape(50)
+                                        )
+                                        .clickable {
+                                            if (!isEditMode) {
+                                                selectedSortOrder = TrackSortOrder.DEFAULT
+                                                isSelectionMode = false
+                                                selectedTrackIds = emptySet()
+                                            }
+                                            isEditMode = !isEditMode
                                         }
-                                        isEditMode = !isEditMode
-                                    }
-                                    .testTag("playlist_edit_mode_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        .testTag("playlist_edit_mode_button")
                                 ) {
-                                    Icon(
-                                        imageVector = if (isEditMode) Icons.Filled.CheckCircle else Icons.Outlined.Edit,
-                                        contentDescription = if (isEditMode) "Done editing tracks" else "Edit playlist tracks",
-                                        tint = if (isEditMode) ElectricMint else AlabasterWhite,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = if (isEditMode) "Done" else "Edit Tracks",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = if (isEditMode) ElectricMint else AlabasterWhite
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isEditMode) Icons.Filled.CheckCircle else Icons.Outlined.Edit,
+                                            contentDescription = if (isEditMode) "Done editing tracks" else "Edit playlist tracks",
+                                            tint = if (isEditMode) ElectricMint else AlabasterWhite,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (isEditMode) "Done" else "Reorder",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = if (isEditMode) ElectricMint else AlabasterWhite
+                                        )
+                                    }
                                 }
+                            }
+
+                            if (tracks.isNotEmpty()) {
+                                Surface(
+                                    color = if (isSelectionMode) CyberCyan.copy(alpha = 0.18f) else CarbonSurface,
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .border(
+                                            width = 0.75.dp,
+                                            color = if (isSelectionMode) CyberCyan else SubtleBorder,
+                                            shape = RoundedCornerShape(50)
+                                        )
+                                        .clickable {
+                                            isSelectionMode = !isSelectionMode
+                                            if (isSelectionMode) {
+                                                isEditMode = false
+                                            } else {
+                                                selectedTrackIds = emptySet()
+                                            }
+                                        }
+                                        .testTag("playlist_multi_select_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Checklist,
+                                            contentDescription = if (isSelectionMode) "Cancel selection" else "Multi-select tracks",
+                                            tint = if (isSelectionMode) CyberCyan else AlabasterWhite,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (isSelectionMode) "Cancel" else "Select",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = if (isSelectionMode) CyberCyan else AlabasterWhite
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!isEditMode && !isSelectionMode && tracks.size > 1) {
+                                TrackSortOrderChipsRow(
+                                    selectedSortOrder = selectedSortOrder,
+                                    onSelectSortOrder = { selectedSortOrder = it },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
 
-                        if (!isEditMode && tracks.size > 1) {
-                            TrackSortOrderChipsRow(
-                                selectedSortOrder = selectedSortOrder,
-                                onSelectSortOrder = { selectedSortOrder = it },
-                                modifier = Modifier.weight(1f)
-                            )
+                        if (isSelectionMode) {
+                            Surface(
+                                color = CarbonSurface,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(0.75.dp, CyberCyan.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${selectedTrackIds.size} selected",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = CyberCyan
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(
+                                            onClick = {
+                                                selectedTrackIds = if (selectedTrackIds.size == sortedTracks.size) {
+                                                    emptySet()
+                                                } else {
+                                                    sortedTracks.map { it.id }.toSet()
+                                                }
+                                            }
+                                        ) {
+                                            Text(
+                                                text = if (selectedTrackIds.size == sortedTracks.size) "None" else "All",
+                                                color = AlabasterWhite
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val chosen = tracks.filter { it.id in selectedTrackIds }
+                                                if (chosen.isNotEmpty()) {
+                                                    onDownloadSelectedTracks(chosen)
+                                                }
+                                                isSelectionMode = false
+                                                selectedTrackIds = emptySet()
+                                            },
+                                            enabled = selectedTrackIds.isNotEmpty(),
+                                            shape = RoundedCornerShape(50),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = CyberCyan,
+                                                contentColor = PitchBlack
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Download", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                        }
+                                        if (canEditTracks) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onRemoveTracksBatch(selectedTrackIds)
+                                                    isSelectionMode = false
+                                                    selectedTrackIds = emptySet()
+                                                },
+                                                enabled = selectedTrackIds.isNotEmpty(),
+                                                shape = RoundedCornerShape(50),
+                                                border = BorderStroke(0.75.dp, SunsetCoral.copy(alpha = 0.6f)),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SunsetCoral),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.DeleteOutline,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Remove", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2525,6 +2835,7 @@ private fun PlaylistDetailScreen(
                     contentType = { _, _ -> "chart_song_row" }
                 ) { index, song ->
                     val isCurrent = currentTrackId == song.id
+                    val isSelectedInBatch = song.id in selectedTrackIds
                     TopChartSongRow(
                         rank = index + 1,
                         song = song,
@@ -2532,12 +2843,24 @@ private fun PlaylistDetailScreen(
                         isPlaying = isCurrent && isPlaying,
                         isResolving = isCurrent && isResolvingStream,
                         isEditMode = isEditMode && canEditTracks,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelectedInBatch,
                         canMoveUp = index > 0,
                         canMoveDown = index < sortedTracks.lastIndex,
                         onMoveUpClick = { onMoveTrack(index, index - 1) },
                         onMoveDownClick = { onMoveTrack(index, index + 1) },
                         onRemoveClick = { onRemoveTrack(song) },
-                        onPlayClick = { onPlaySong(song) },
+                        onPlayClick = {
+                            if (isSelectionMode) {
+                                selectedTrackIds = if (isSelectedInBatch) {
+                                    selectedTrackIds - song.id
+                                } else {
+                                    selectedTrackIds + song.id
+                                }
+                            } else {
+                                onPlaySong(song)
+                            }
+                        },
                         onAddToQueueClick = { onAddToQueue(song) },
                         onToggleFavoriteClick = { onToggleFavorite(song) },
                         onOpenArtistClick = { onOpenArtist(song.artist) },
@@ -4528,6 +4851,8 @@ private fun TopChartSongRow(
     isPlaying: Boolean,
     isResolving: Boolean,
     isEditMode: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     canMoveUp: Boolean = false,
     canMoveDown: Boolean = false,
     onMoveUpClick: () -> Unit = {},
@@ -4550,10 +4875,20 @@ private fun TopChartSongRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(if (isCurrentTrack) CarbonElevated else CarbonSurface)
+            .background(
+                when {
+                    isSelected -> CyberCyan.copy(alpha = 0.14f)
+                    isCurrentTrack -> CarbonElevated
+                    else -> CarbonSurface
+                }
+            )
             .border(
-                width = if (isCurrentTrack) 0.75.dp else 0.5.dp,
-                color = if (isCurrentTrack) ElectricMint.copy(alpha = 0.5f) else SubtleBorder.copy(alpha = 0.5f),
+                width = if (isSelected || isCurrentTrack) 0.75.dp else 0.5.dp,
+                color = when {
+                    isSelected -> CyberCyan.copy(alpha = 0.65f)
+                    isCurrentTrack -> ElectricMint.copy(alpha = 0.5f)
+                    else -> SubtleBorder.copy(alpha = 0.5f)
+                },
                 shape = RoundedCornerShape(16.dp)
             )
             .clickable(onClick = onPlayClick)
@@ -4561,15 +4896,26 @@ private fun TopChartSongRow(
             .testTag("chart_row_${song.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = rankText,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold
-            ),
-            color = rankColor,
-            modifier = Modifier.width(28.dp)
-        )
+        if (isSelectionMode) {
+            Icon(
+                imageVector = if (isSelected) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                contentDescription = if (isSelected) "Selected" else "Not selected",
+                tint = if (isSelected) CyberCyan else MutedSlate,
+                modifier = Modifier
+                    .width(28.dp)
+                    .size(22.dp)
+            )
+        } else {
+            Text(
+                text = rankText,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = rankColor,
+                modifier = Modifier.width(28.dp)
+            )
+        }
 
         Box(contentAlignment = Alignment.Center) {
             OptimizedArtworkImage(

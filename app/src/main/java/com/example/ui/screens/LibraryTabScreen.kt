@@ -223,22 +223,23 @@ internal fun LibraryTabScreenContent(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
                             color = if (isImporterExpanded) ElectricMint.copy(alpha = 0.16f) else CarbonSurface,
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 42.dp)
                                 .clip(RoundedCornerShape(50))
                                 .clickable { isImporterExpanded = !isImporterExpanded }
                                 .testTag("library_toggle_import_bar_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Link,
@@ -261,13 +262,14 @@ internal fun LibraryTabScreenContent(
                             color = ElectricMint,
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 42.dp)
                                 .clip(RoundedCornerShape(50))
                                 .clickable { onOpenCreatePlaylistDialog() }
                                 .testTag("library_create_custom_playlist_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -275,7 +277,7 @@ internal fun LibraryTabScreenContent(
                                     imageVector = Icons.Filled.Add,
                                     contentDescription = "New playlist",
                                     tint = ThemeOnPrimary,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "New",

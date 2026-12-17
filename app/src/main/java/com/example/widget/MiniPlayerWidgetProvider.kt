@@ -16,6 +16,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
@@ -25,6 +26,7 @@ import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.SongItem
 import com.example.data.repository.MusicRepository
 import com.example.service.PlaybackService
+import com.example.ui.theme.resolveStudioPalette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +51,7 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
         val action = intent.action ?: return
         if (action != ACTION_WIDGET_PLAY_PAUSE &&
             action != ACTION_WIDGET_NEXT &&
+            action != ACTION_WIDGET_PREVIOUS &&
             action != ACTION_WIDGET_FAVORITE
         ) {
             return
@@ -94,6 +97,7 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_WIDGET_PLAY_PAUSE = "com.example.echoic.widget.ACTION_PLAY_PAUSE"
         const val ACTION_WIDGET_NEXT = "com.example.echoic.widget.ACTION_NEXT"
+        const val ACTION_WIDGET_PREVIOUS = "com.example.echoic.widget.ACTION_PREVIOUS"
         const val ACTION_WIDGET_FAVORITE = "com.example.echoic.widget.ACTION_FAVORITE"
 
         private const val PREFS_NAME = "echoic_widget_prefs"
@@ -234,12 +238,27 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
                 Intent(context, MiniPlayerWidgetProvider::class.java).setAction(ACTION_WIDGET_NEXT),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val prevPendingIntent = PendingIntent.getBroadcast(
+                context,
+                104,
+                Intent(context, MiniPlayerWidgetProvider::class.java).setAction(ACTION_WIDGET_PREVIOUS),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val favPendingIntent = PendingIntent.getBroadcast(
                 context,
                 103,
                 Intent(context, MiniPlayerWidgetProvider::class.java).setAction(ACTION_WIDGET_FAVORITE),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+
+            val themeState = PlaybackSessionStore.loadThemeSettings(context)
+            val activePalette = resolveStudioPalette(
+                preset = themeState.selectedTheme,
+                amoledPureBlack = themeState.amoledPureBlack,
+                dynamicArtworkTint = false
+            )
+            val themeAccentArgb = activePalette.primary.toArgb()
+            val themeCoralArgb = activePalette.accentCoral.toArgb()
 
             val activeBitmap = if (artUrl.isNotBlank() && artUrl == cachedArtworkUrl) {
                 cachedArtworkBitmap
@@ -277,12 +296,18 @@ class MiniPlayerWidgetProvider : AppWidgetProvider() {
                     setInt(
                         R.id.widget_btn_favorite,
                         "setColorFilter",
-                        if (isFavorite) 0xFFFB7185.toInt() else 0xFFF8FAFC.toInt()
+                        if (isFavorite) themeCoralArgb else 0xFFF8FAFC.toInt()
+                    )
+                    setInt(
+                        R.id.widget_wave_paused,
+                        "setColorFilter",
+                        themeAccentArgb
                     )
 
                     setOnClickPendingIntent(R.id.widget_artwork, openAppPendingIntent)
                     setOnClickPendingIntent(R.id.widget_track_info, openAppPendingIntent)
                     setOnClickPendingIntent(R.id.widget_btn_play_pause, playPausePendingIntent)
+                    setOnClickPendingIntent(R.id.widget_btn_previous, prevPendingIntent)
                     setOnClickPendingIntent(R.id.widget_btn_next, nextPendingIntent)
                     setOnClickPendingIntent(R.id.widget_btn_favorite, favPendingIntent)
                 }

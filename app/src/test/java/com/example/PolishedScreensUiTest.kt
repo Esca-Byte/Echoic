@@ -7,21 +7,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppThemeState
+import com.example.data.model.AppUpdateInfo
 import com.example.data.model.AudioQualitySettings
 import com.example.data.model.EqualizerState
 import com.example.data.model.ListeningStatsData
 import com.example.data.model.OnboardingArtistOption
 import com.example.data.model.OnboardingGenreOption
 import com.example.data.model.PlaylistItem
+import com.example.data.model.SongItem
+import com.example.data.model.StorageBreakdownData
+import com.example.ui.components.DrivingModeOverlay
 import com.example.ui.components.StudioEqualizerConsole
 import com.example.ui.screens.LibraryTabScreenContent
 import com.example.ui.screens.TasteOnboardingScreen
+import com.example.ui.theme.EchoicTheme
 import com.example.ui.theme.SomifyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -66,9 +74,13 @@ class PolishedScreensUiTest {
 
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
         composeRule.onNodeWithText("Themes, audio quality & studio EQ").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_eq_lazy_column").performScrollToNode(hasText("BYPASSED"))
         composeRule.onNodeWithText("BYPASSED").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("studio_eq_master_switch"))
         composeRule.onNodeWithTag("studio_eq_master_switch").performClick()
+        composeRule.onNodeWithTag("settings_eq_lazy_column").performScrollToNode(hasText("STUDIO WARMTH"))
         composeRule.onNodeWithText("STUDIO WARMTH").assertIsDisplayed()
     }
 
@@ -169,5 +181,117 @@ class PolishedScreensUiTest {
         composeRule.onNodeWithTag("library_more_playlist_button_imported_sp_1").performClick()
         composeRule.onNodeWithTag("library_sync_playlist_button_imported_sp_1").performClick()
         assertTrue(syncedId == "imported_sp_1")
+    }
+
+    @Test
+    fun settingsTab_exposesLoudnessNormUpdateBannerAndCacheClear() {
+        var loudnessEnabled by mutableStateOf(false)
+        var cacheCleared = false
+        var updateChecked = false
+        var drivingLaunched = false
+
+        composeRule.setContent {
+            EchoicTheme {
+                StudioEqualizerConsole(
+                    equalizerState = EqualizerState(
+                        isEnabled = true,
+                        loudnessNormalizationEnabled = loudnessEnabled,
+                        crossfadeSeconds = 4
+                    ),
+                    storageBreakdown = StorageBreakdownData(
+                        audioCacheBytes = 12L * 1024L * 1024L,
+                        artworkCacheBytes = 4L * 1024L * 1024L,
+                        offlineDownloadsBytes = 24L * 1024L * 1024L
+                    ),
+                    appUpdateInfo = AppUpdateInfo(
+                        currentVersionName = "1.0",
+                        latestVersionTag = "v1.2.0",
+                        releaseTitle = "Echoic 1.2.0",
+                        releaseNotes = "Audio dynamics & driving mode",
+                        isUpdateAvailable = true,
+                        hasChecked = true
+                    ),
+                    innerPadding = PaddingValues(0.dp),
+                    onSetEqEnabled = {},
+                    onSetBandLevel = { _, _ -> },
+                    onSetBassBoost = {},
+                    onApplyPreset = {},
+                    onSetSpeed = {},
+                    onSetPitch = {},
+                    onSetLoudnessNormalizationEnabled = { loudnessEnabled = it },
+                    onClearCache = { cacheCleared = true },
+                    onCheckForUpdates = { updateChecked = true },
+                    onOpenDrivingMode = { drivingLaunched = true }
+                )
+            }
+        }
+
+        // Update banner appears prominently when an update is available
+        composeRule.onNodeWithText("Update Available").assertIsDisplayed()
+        composeRule.onNodeWithText("v1.2.0").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_check_updates_button").performClick()
+        assertTrue(updateChecked)
+
+        // Loudness normalization toggle works
+        composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("settings_loudness_norm_switch"))
+        composeRule.onNodeWithTag("settings_loudness_norm_switch").performClick()
+        assertTrue(loudnessEnabled)
+
+        // Driving mode launcher works
+        composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("settings_driving_mode_card"))
+        composeRule.onNodeWithTag("settings_driving_mode_card").performClick()
+        assertTrue(drivingLaunched)
+
+        // Storage clear cache button works
+        composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("settings_clear_cache_button"))
+        composeRule.onNodeWithTag("settings_clear_cache_button").performClick()
+        assertTrue(cacheCleared)
+    }
+
+    @Test
+    fun drivingModeOverlay_rendersHighContrastControlsAndTriggersCallbacks() {
+        var playToggled = false
+        var skippedNext = false
+        var skippedPrev = false
+        var exited = false
+        val sampleTrack = SongItem(
+            id = "drv_1",
+            title = "Midnight City",
+            artist = "M83",
+            durationMs = 243_000L,
+            artworkUrl = ""
+        )
+
+        composeRule.setContent {
+            EchoicTheme {
+                DrivingModeOverlay(
+                    currentTrack = sampleTrack,
+                    isPlaying = true,
+                    progressProvider = { 60_000L },
+                    durationProvider = { 243_000L },
+                    onTogglePlayPause = { playToggled = true },
+                    onSkipPrevious = { skippedPrev = true },
+                    onSkipNext = { skippedNext = true },
+                    onToggleFavorite = {},
+                    onVoiceSearchQuery = {},
+                    onExitDrivingMode = { exited = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("DRIVING MODE").assertIsDisplayed()
+        composeRule.onNodeWithText("Midnight City").assertIsDisplayed()
+        composeRule.onNodeWithTag("driving_mode_play_pause_button").performClick()
+        composeRule.onNodeWithTag("driving_mode_prev_button").performClick()
+        composeRule.onNodeWithTag("driving_mode_next_button").performClick()
+        composeRule.onNodeWithTag("driving_mode_exit_button").performClick()
+
+        assertTrue(playToggled)
+        assertTrue(skippedPrev)
+        assertTrue(skippedNext)
+        assertTrue(exited)
     }
 }

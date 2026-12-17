@@ -27,7 +27,13 @@ data class PersistedAudioSettings(
     val isEqEnabled: Boolean = false,
     val bandLevelsMb: List<Int> = listOf(300, 150, 0, 200, 350),
     val bassBoostStrength: Int = 250,
-    val activePreset: String = "Studio Warmth"
+    val activePreset: String = "Studio Warmth",
+    val crossfadeSeconds: Int = 0,
+    val gaplessPlayback: Boolean = true,
+    val loudnessNormalizationEnabled: Boolean = false,
+    val loudnessTargetGainMb: Int = 350,
+    val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f
 )
 
 object PlaybackSessionStore {
@@ -108,7 +114,13 @@ object PlaybackSessionStore {
             isEqEnabled = eqState.isEnabled,
             bandLevelsMb = eqState.bands.map { it.currentLevelMb.toInt() },
             bassBoostStrength = eqState.bassBoostStrength,
-            activePreset = eqState.activePreset
+            activePreset = eqState.activePreset,
+            crossfadeSeconds = eqState.crossfadeSeconds.coerceIn(0, 12),
+            gaplessPlayback = eqState.gaplessPlayback,
+            loudnessNormalizationEnabled = eqState.loudnessNormalizationEnabled,
+            loudnessTargetGainMb = eqState.loudnessTargetGainMb.coerceIn(0, 800),
+            playbackSpeed = eqState.playbackSpeed.coerceIn(0.5f, 2.0f),
+            playbackPitch = eqState.playbackPitch.coerceIn(0.75f, 1.5f)
         )
         runCatching {
             val encoded = json.encodeToString(payload)
@@ -140,7 +152,13 @@ object PlaybackSessionStore {
             bands = bands,
             bassBoostStrength = parsed.bassBoostStrength.coerceIn(0, 1000),
             activePreset = parsed.activePreset.ifBlank { "Studio Warmth" },
-            autoQueueRadio = true
+            autoQueueRadio = true,
+            crossfadeSeconds = parsed.crossfadeSeconds.coerceIn(0, 12),
+            gaplessPlayback = parsed.gaplessPlayback,
+            loudnessNormalizationEnabled = parsed.loudnessNormalizationEnabled,
+            loudnessTargetGainMb = parsed.loudnessTargetGainMb.coerceIn(0, 800),
+            playbackSpeed = parsed.playbackSpeed.coerceIn(0.5f, 2.0f),
+            playbackPitch = parsed.playbackPitch.coerceIn(0.75f, 1.5f)
         )
     }
 

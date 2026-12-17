@@ -20,17 +20,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,6 +115,7 @@ internal fun TrackSortOrderChipsRow(
                 color = if (isSelected) ElectricMint.copy(alpha = 0.16f) else CarbonSurface,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .tactileSquashPress(chipInteraction, pressedScaleX = 0.96f, pressedScaleY = 0.94f)
                     .clip(RoundedCornerShape(50))
                     .border(
@@ -125,7 +135,7 @@ internal fun TrackSortOrderChipsRow(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     ),
                     color = if (isSelected) ElectricMint else AlabasterWhite.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                 )
             }
         }
@@ -234,13 +244,19 @@ internal fun SongTrackRowCard(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 8.dp)
+                .padding(end = 6.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                if (isDownloaded) {
+                if (isDownloading) {
+                    CircularProgressIndicator(
+                        color = CyberCyan,
+                        strokeWidth = 1.6.dp,
+                        modifier = Modifier.size(12.dp)
+                    )
+                } else if (isDownloaded) {
                     Icon(
                         imageVector = Icons.Filled.CheckCircle,
                         contentDescription = "Downloaded for offline",
@@ -262,16 +278,7 @@ internal fun SongTrackRowCard(
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = if (onOpenArtistClick != null && song.artist.isNotBlank()) {
-                    Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onOpenArtistClick)
-                        .padding(vertical = 1.dp)
-                        .testTag("track_artist_link_${song.id}")
-                } else {
-                    Modifier
-                }
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = song.artist,
@@ -284,66 +291,121 @@ internal fun SongTrackRowCard(
         }
 
         val actionButtonContainer = if (isContainerless) Color.Transparent else CarbonElevated
+        var showOverflowMenu by remember(song.id) { mutableStateOf(false) }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onToggleDownloadClick != null) {
-                if (isDownloading) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(actionButtonContainer)
-                            .clickable(onClick = onToggleDownloadClick)
-                            .testTag("download_button_${song.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = CyberCyan,
-                            strokeWidth = 1.8.dp,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                } else {
-                    SoftTonalCircleIconButton(
-                        icon = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Outlined.Download,
-                        contentDescription = if (isDownloaded) "Remove offline download" else "Download for offline",
-                        onClick = onToggleDownloadClick,
-                        size = 36.dp,
-                        iconSize = 17.dp,
-                        isActive = isDownloaded,
-                        activeTint = CyberCyan,
-                        inactiveTint = MutedSlate,
-                        containerColor = actionButtonContainer,
-                        modifier = Modifier.testTag("download_button_${song.id}")
-                    )
-                }
-            }
-
             AnimatedFavoriteButton(
                 isFavorite = song.isFavorite,
                 onClick = onToggleFavoriteClick,
                 contentDescription = stringResource(R.string.favorite_cd),
-                size = 36.dp,
-                iconSize = 17.dp,
+                size = 38.dp,
+                iconSize = 18.dp,
                 activeTint = SunsetCoral,
                 inactiveTint = MutedSlate,
                 containerColor = actionButtonContainer,
                 modifier = Modifier.testTag("favorite_button_${song.id}")
             )
 
-            SoftTonalCircleIconButton(
-                icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
-                contentDescription = stringResource(R.string.add_to_queue_cd),
-                onClick = onAddToPlaylistClick ?: onAddToQueueClick,
-                size = 36.dp,
-                iconSize = 18.dp,
-                inactiveTint = AlabasterWhite.copy(alpha = 0.85f),
-                containerColor = actionButtonContainer,
-                modifier = Modifier.testTag("add_queue_button_${song.id}")
-            )
+            Box {
+                SoftTonalCircleIconButton(
+                    icon = Icons.Outlined.MoreVert,
+                    contentDescription = "More track options",
+                    onClick = { showOverflowMenu = true },
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                    inactiveTint = AlabasterWhite.copy(alpha = 0.85f),
+                    containerColor = actionButtonContainer,
+                    modifier = Modifier.testTag("track_more_button_${song.id}")
+                )
+
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false },
+                    containerColor = CarbonElevated
+                ) {
+                    if (onAddToPlaylistClick != null) {
+                        DropdownMenuItem(
+                            text = { Text("Add to Playlist / Radio", color = AlabasterWhite) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                                    contentDescription = null,
+                                    tint = ElectricMint
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onAddToPlaylistClick()
+                            },
+                            modifier = Modifier.testTag("add_playlist_menu_${song.id}")
+                        )
+                    }
+
+                    DropdownMenuItem(
+                        text = { Text("Add to Queue", color = AlabasterWhite) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.QueueMusic,
+                                contentDescription = null,
+                                tint = CyberCyan
+                            )
+                        },
+                        onClick = {
+                            showOverflowMenu = false
+                            onAddToQueueClick()
+                        },
+                        modifier = Modifier.testTag("add_queue_button_${song.id}")
+                    )
+
+                    if (onToggleDownloadClick != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = when {
+                                        isDownloading -> "Cancel Download"
+                                        isDownloaded -> "Remove Offline Download"
+                                        else -> "Download for Offline"
+                                    },
+                                    color = if (isDownloaded || isDownloading) CyberCyan else AlabasterWhite
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Outlined.Download,
+                                    contentDescription = null,
+                                    tint = CyberCyan
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onToggleDownloadClick()
+                            },
+                            modifier = Modifier.testTag("download_button_${song.id}")
+                        )
+                    }
+
+                    if (onOpenArtistClick != null && song.artist.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text("Go to Artist", color = AlabasterWhite) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Person,
+                                    contentDescription = null,
+                                    tint = MutedSlate
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenArtistClick()
+                            },
+                            modifier = Modifier.testTag("track_artist_link_${song.id}")
+                        )
+                    }
+                }
+            }
         }
     }
 }
