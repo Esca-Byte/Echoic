@@ -197,10 +197,8 @@ fun StudioEqualizerConsole(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Themes, audio quality & studio EQ",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily
-                        ),
+                        text = "Themes, audio & equalizer",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MutedSlate,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -602,12 +600,12 @@ fun StudioEqualizerConsole(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "Driving / Car Mode",
+                                    text = "Driving Mode",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = AlabasterWhite
                                 )
                                 Text(
-                                    text = "High-contrast oversized controls & one-tap Voice Search",
+                                    text = "Large buttons & voice search for the road",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MutedSlate,
                                     maxLines = 2,
@@ -719,16 +717,7 @@ fun StudioEqualizerConsole(
                 }
             }
 
-            // 5. Storage & Cache Manager Card
-            item(key = "studio_storage_cache_card") {
-                StorageCacheManagerCard(
-                    storage = storageBreakdown,
-                    onRefreshStorage = onRefreshStorageBreakdown,
-                    onClearCache = onClearCache
-                )
-            }
-
-            // 6. GitHub Releases App Update Checker Card (when not already shown at top)
+            // 5. GitHub Releases App Update & Repo Card (when not already shown at top)
             if (!appUpdateInfo.isUpdateAvailable) {
                 item(key = "studio_app_update_card") {
                     AppUpdateCheckerCard(
@@ -788,12 +777,12 @@ private fun PlaybackAndDynamicsCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Playback & Audio Dynamics",
+                        text = "Playback",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = AlabasterWhite
                     )
                     Text(
-                        text = "Loudness normalization, crossfade, gapless & speed",
+                        text = "Volume balance, crossfade, gapless & speed",
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlate
                     )
@@ -820,7 +809,7 @@ private fun PlaybackAndDynamicsCard(
                         color = AlabasterWhite
                     )
                     Text(
-                        text = "Balances quiet acoustic tracks & loud masters via Audio Dynamics",
+                        text = "Keep quiet and loud tracks at a steady volume",
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlate
                     )
@@ -1475,57 +1464,56 @@ private fun AppearanceAndThemesCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(ElectricMint.copy(alpha = 0.16f))
-                            .border(0.75.dp, ElectricMint.copy(alpha = 0.55f), CircleShape),
+                            .background(ElectricMint.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Palette,
                             contentDescription = null,
                             tint = ElectricMint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = "Appearance & Themes",
+                            text = "Appearance",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = AlabasterWhite
+                            color = AlabasterWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Studio atmosphere & surface palette",
+                            text = "Theme & colors",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MutedSlate
+                            color = MutedSlate,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Surface(
-                    color = ElectricMint.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(0.6.dp, ElectricMint.copy(alpha = 0.45f))
-                ) {
-                    Text(
-                        text = themeState.selectedTheme.displayName.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
-                        ),
-                        color = ElectricMint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
+                Text(
+                    text = themeState.selectedTheme.displayName,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = ElectricMint,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ElectricMint.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
 
             // Interactive Horizontal Theme Preview Cards Carousel
@@ -1554,7 +1542,7 @@ private fun AppearanceAndThemesCard(
                 color = SubtleBorder.copy(alpha = 0.65f)
             )
 
-            // True OLED Pure Black Switch (for dark themes)
+            // Pure Black Switch (for dark themes)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1567,7 +1555,7 @@ private fun AppearanceAndThemesCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "True OLED Pure Black",
+                        text = "Pure Black",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold
                         ),
@@ -1575,9 +1563,9 @@ private fun AppearanceAndThemesCard(
                     )
                     Text(
                         text = if (themeState.selectedTheme.isLight) {
-                            "Unavailable while Paper Daylight is active"
+                            "Switch to a dark theme to use Pure Black"
                         } else {
-                            "Drops base canvas to #000000 for AMOLED depth & battery"
+                            "True black background for OLED screens"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlate
@@ -1598,7 +1586,7 @@ private fun AppearanceAndThemesCard(
                 )
             }
 
-            // Dynamic Artwork Tint Switch
+            // Artwork Colors Switch
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1611,14 +1599,14 @@ private fun AppearanceAndThemesCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Dynamic Artwork Tint",
+                        text = "Artwork Colors",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontWeight = FontWeight.SemiBold
                         ),
                         color = AlabasterWhite
                     )
                     Text(
-                        text = "Blend cover-art glow into the player & screen backdrops",
+                        text = "Tint the player background using album art",
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSlate
                     )
@@ -1658,14 +1646,14 @@ private fun StudioThemePreviewCard(
 
     Column(
         modifier = Modifier
-            .width(136.dp)
+            .width(104.dp)
             .tactileSquashPress(interactionSource, pressedScaleX = 0.96f, pressedScaleY = 0.95f)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(previewPalette.background)
             .border(
                 width = if (isSelected) 1.75.dp else 0.75.dp,
                 color = if (isSelected) previewPalette.primary else previewPalette.subtleBorder,
-                shape = RoundedCornerShape(18.dp)
+                shape = RoundedCornerShape(16.dp)
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -1673,105 +1661,54 @@ private fun StudioThemePreviewCard(
                 onClick = onClick
             )
             .semantics { selected = isSelected }
-            .padding(10.dp)
+            .padding(9.dp)
             .testTag("theme_preview_card_${preset.name.lowercase()}"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Miniature UI Preview Window
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            previewPalette.surface,
-                            previewPalette.surfaceElevated
-                        )
-                    )
-                )
-                .border(0.6.dp, previewPalette.subtleBorder, RoundedCornerShape(12.dp))
-                .padding(8.dp)
+                .height(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(previewPalette.surface)
+                .border(0.6.dp, previewPalette.subtleBorder, RoundedCornerShape(10.dp))
+                .padding(horizontal = 8.dp, vertical = 7.dp)
         ) {
-            Column(
+            Row(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Palette Swatch Dots
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(previewPalette.primary)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(previewPalette.tertiary)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(previewPalette.secondary)
-                        )
-                    }
-
-                    if (isSelected) {
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(previewPalette.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Selected theme",
-                                tint = previewPalette.onPrimary,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Miniature Studio Waveform Bars + Mock Mini Bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        val barHeights = listOf(7.dp, 14.dp, 10.dp, 16.dp, 9.dp)
-                        barHeights.forEachIndexed { idx, h ->
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(h)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(if (idx % 2 == 0) previewPalette.primary else previewPalette.tertiary)
-                            )
-                        }
-                    }
-
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(
                         modifier = Modifier
-                            .width(42.dp)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(previewPalette.textPrimary.copy(alpha = 0.22f))
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(previewPalette.primary)
                     )
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(previewPalette.tertiary)
+                    )
+                }
+
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(previewPalette.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected theme",
+                            tint = previewPalette.onPrimary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1779,7 +1716,7 @@ private fun StudioThemePreviewCard(
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = preset.displayName,
-                style = MaterialTheme.typography.labelMedium.copy(
+                style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.Bold
                 ),
                 color = previewPalette.textPrimary,

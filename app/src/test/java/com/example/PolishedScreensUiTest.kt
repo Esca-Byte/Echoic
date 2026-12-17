@@ -73,7 +73,7 @@ class PolishedScreensUiTest {
         }
 
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
-        composeRule.onNodeWithText("Themes, audio quality & studio EQ").assertIsDisplayed()
+        composeRule.onNodeWithText("Themes, audio & equalizer").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_eq_lazy_column").performScrollToNode(hasText("BYPASSED"))
         composeRule.onNodeWithText("BYPASSED").assertIsDisplayed()
 
@@ -184,9 +184,8 @@ class PolishedScreensUiTest {
     }
 
     @Test
-    fun settingsTab_exposesLoudnessNormUpdateBannerAndCacheClear() {
+    fun settingsTab_exposesLoudnessNormUpdateBannerAndRepoLinksWithoutStorageCard() {
         var loudnessEnabled by mutableStateOf(false)
-        var cacheCleared = false
         var updateChecked = false
         var drivingLaunched = false
 
@@ -197,11 +196,6 @@ class PolishedScreensUiTest {
                         isEnabled = true,
                         loudnessNormalizationEnabled = loudnessEnabled,
                         crossfadeSeconds = 4
-                    ),
-                    storageBreakdown = StorageBreakdownData(
-                        audioCacheBytes = 12L * 1024L * 1024L,
-                        artworkCacheBytes = 4L * 1024L * 1024L,
-                        offlineDownloadsBytes = 24L * 1024L * 1024L
                     ),
                     appUpdateInfo = AppUpdateInfo(
                         currentVersionName = "1.0",
@@ -219,18 +213,21 @@ class PolishedScreensUiTest {
                     onSetSpeed = {},
                     onSetPitch = {},
                     onSetLoudnessNormalizationEnabled = { loudnessEnabled = it },
-                    onClearCache = { cacheCleared = true },
                     onCheckForUpdates = { updateChecked = true },
                     onOpenDrivingMode = { drivingLaunched = true }
                 )
             }
         }
 
-        // Update banner appears prominently when an update is available
+        // Update banner appears with compact Get Update & GitHub Repo actions
         composeRule.onNodeWithText("Update Available").assertIsDisplayed()
-        composeRule.onNodeWithText("v1.2.0").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_open_release_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_open_repo_button").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_check_updates_button").performClick()
         assertTrue(updateChecked)
+
+        // Storage & Cache card is intentionally removed from Settings
+        composeRule.onNodeWithTag("settings_storage_cache_card").assertDoesNotExist()
 
         // Loudness normalization toggle works
         composeRule.onNodeWithTag("settings_eq_lazy_column")
@@ -243,16 +240,10 @@ class PolishedScreensUiTest {
             .performScrollToNode(hasTestTag("settings_driving_mode_card"))
         composeRule.onNodeWithTag("settings_driving_mode_card").performClick()
         assertTrue(drivingLaunched)
-
-        // Storage clear cache button works
-        composeRule.onNodeWithTag("settings_eq_lazy_column")
-            .performScrollToNode(hasTestTag("settings_clear_cache_button"))
-        composeRule.onNodeWithTag("settings_clear_cache_button").performClick()
-        assertTrue(cacheCleared)
     }
 
     @Test
-    fun drivingModeOverlay_rendersHighContrastControlsAndTriggersCallbacks() {
+    fun drivingModeOverlay_rendersHighContrastControlsUpNextAndCallbacks() {
         var playToggled = false
         var skippedNext = false
         var skippedPrev = false
@@ -264,6 +255,13 @@ class PolishedScreensUiTest {
             durationMs = 243_000L,
             artworkUrl = ""
         )
+        val nextTrack = SongItem(
+            id = "drv_2",
+            title = "Nightcall",
+            artist = "Kavinsky",
+            durationMs = 258_000L,
+            artworkUrl = ""
+        )
 
         composeRule.setContent {
             EchoicTheme {
@@ -272,6 +270,7 @@ class PolishedScreensUiTest {
                     isPlaying = true,
                     progressProvider = { 60_000L },
                     durationProvider = { 243_000L },
+                    nextTrack = nextTrack,
                     onTogglePlayPause = { playToggled = true },
                     onSkipPrevious = { skippedPrev = true },
                     onSkipNext = { skippedNext = true },
@@ -284,6 +283,7 @@ class PolishedScreensUiTest {
 
         composeRule.onNodeWithText("DRIVING MODE").assertIsDisplayed()
         composeRule.onNodeWithText("Midnight City").assertIsDisplayed()
+        composeRule.onNodeWithText("Nightcall · Kavinsky").assertIsDisplayed()
         composeRule.onNodeWithTag("driving_mode_play_pause_button").performClick()
         composeRule.onNodeWithTag("driving_mode_prev_button").performClick()
         composeRule.onNodeWithTag("driving_mode_next_button").performClick()

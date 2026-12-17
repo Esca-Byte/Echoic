@@ -250,8 +250,9 @@ private fun StorageStatPill(
 }
 
 /**
- * GitHub Releases In-App Update Checker card for Settings.
- * Checks Esca-Byte/Echoic latest release tag and opens the GitHub Releases page directly.
+ * Clean, compact Updates & Repository card for Settings.
+ * Automatically checks GitHub Releases on launch and offers compact actions
+ * to download a new release or open the GitHub repository.
  */
 @Composable
 fun AppUpdateCheckerCard(
@@ -260,14 +261,15 @@ fun AppUpdateCheckerCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val repoUrl = "https://github.com/Esca-Byte/Echoic"
     val highlightAccent = if (updateInfo.isUpdateAvailable) ElectricMint else CyberCyan
 
     Surface(
         color = CarbonSurface,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(
             width = if (updateInfo.isUpdateAvailable) 1.dp else 0.75.dp,
-            color = if (updateInfo.isUpdateAvailable) ElectricMint.copy(alpha = 0.65f) else SubtleBorder.copy(alpha = 0.75f)
+            color = if (updateInfo.isUpdateAvailable) ElectricMint.copy(alpha = 0.55f) else SubtleBorder.copy(alpha = 0.7f)
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -276,8 +278,8 @@ fun AppUpdateCheckerCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -286,81 +288,75 @@ fun AppUpdateCheckerCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(highlightAccent.copy(alpha = 0.14f))
-                            .border(0.75.dp, highlightAccent.copy(alpha = 0.5f), CircleShape),
+                            .background(highlightAccent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.SystemUpdate,
                             contentDescription = null,
                             tint = highlightAccent,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = if (updateInfo.isUpdateAvailable) "Update Available" else "Echoic Updates",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = AlabasterWhite
+                            text = if (updateInfo.isUpdateAvailable) "Update Available" else "App Version",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = AlabasterWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = when {
-                                updateInfo.isChecking -> "Checking GitHub Releases..."
-                                updateInfo.isUpdateAvailable -> "New release ${updateInfo.latestVersionTag} ready on GitHub"
-                                updateInfo.errorMessage != null -> updateInfo.errorMessage
-                                updateInfo.hasChecked -> "Installed v${updateInfo.currentVersionName} · Up to date"
-                                else -> "Installed v${updateInfo.currentVersionName}"
+                                updateInfo.isChecking -> "Checking GitHub..."
+                                updateInfo.isUpdateAvailable -> "v${updateInfo.currentVersionName} → ${updateInfo.latestVersionTag}"
+                                updateInfo.hasChecked && updateInfo.errorMessage == null -> "v${updateInfo.currentVersionName} · Up to date"
+                                else -> "Current version v${updateInfo.currentVersionName}"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (updateInfo.isUpdateAvailable) ElectricMint else MutedSlate,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Surface(
-                    color = highlightAccent.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(0.6.dp, highlightAccent.copy(alpha = 0.45f))
-                ) {
-                    Text(
-                        text = if (updateInfo.isUpdateAvailable && updateInfo.latestVersionTag.isNotBlank()) {
-                            updateInfo.latestVersionTag
-                        } else {
-                            "v${updateInfo.currentVersionName}"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = highlightAccent,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                SoftTonalCircleIconButton(
+                    icon = Icons.Outlined.Refresh,
+                    contentDescription = "Check for updates",
+                    onClick = onCheckForUpdates,
+                    enabled = !updateInfo.isChecking,
+                    size = 34.dp,
+                    iconSize = 16.dp,
+                    inactiveTint = MutedSlate,
+                    containerColor = CarbonElevated,
+                    modifier = Modifier.testTag("settings_check_updates_button")
+                )
             }
 
             if (updateInfo.isUpdateAvailable && updateInfo.releaseNotes.isNotBlank()) {
-                HorizontalDivider(color = SubtleBorder.copy(alpha = 0.55f), thickness = 0.6.dp)
                 Text(
                     text = updateInfo.releaseNotes,
                     style = MaterialTheme.typography.bodySmall,
                     color = MutedSlate,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (updateInfo.isUpdateAvailable) {
                     Button(
@@ -371,58 +367,74 @@ fun AppUpdateCheckerCard(
                                 )
                             }
                         },
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ElectricMint,
                             contentColor = ThemeOnPrimary
                         ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 38.dp)
                             .testTag("settings_open_release_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Get Update", fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = "Get Update",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                } else {
+                    Surface(
+                        color = CarbonElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.6.dp, SubtleBorder.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = "v${updateInfo.currentVersionName}",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = AlabasterWhite,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
                     }
                 }
 
                 OutlinedButton(
-                    onClick = onCheckForUpdates,
-                    enabled = !updateInfo.isChecking,
-                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl))
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(0.75.dp, SubtleBorder),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = CarbonElevated,
                         contentColor = AlabasterWhite
                     ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("settings_check_updates_button")
+                        .heightIn(min = 38.dp)
+                        .testTag("settings_open_repo_button")
                 ) {
-                    if (updateInfo.isChecking) {
-                        CircularProgressIndicator(
-                            color = CyberCyan,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Checking...", fontWeight = FontWeight.Bold)
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Check Updates", fontWeight = FontWeight.Bold)
-                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "GitHub Repo",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
                 }
             }
         }

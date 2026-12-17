@@ -32,11 +32,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -1239,12 +1241,18 @@ private fun DrivingModeOverlayBridge(
 ) {
     val progressState = viewModel.progressMs.collectAsStateWithLifecycle()
     val durationState = viewModel.durationMs.collectAsStateWithLifecycle()
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val nextTrack = remember(queue, activeSong?.id) {
+        val currentIdx = activeSong?.let { song -> queue.indexOfFirst { it.id == song.id } } ?: -1
+        if (currentIdx >= 0) queue.getOrNull(currentIdx + 1) else null
+    }
 
     DrivingModeOverlay(
         currentTrack = activeSong,
         isPlaying = isPlaying,
         progressProvider = { progressState.value },
         durationProvider = { durationState.value },
+        nextTrack = nextTrack,
         onTogglePlayPause = viewModel::togglePlayPause,
         onSkipPrevious = viewModel::skipPrevious,
         onSkipNext = viewModel::skipNext,
@@ -1260,7 +1268,8 @@ private fun DrivingModeOverlayBridge(
 }
 
 /**
- * Clean Labeled Bottom Navigation Bar with Compact Tonal Pill Indicator
+ * Sleek, Compact Native Bottom Navigation Bar (Spotify / Apple Music proportions)
+ * Tight vertical height (58dp), balanced spacing across tabs, no bulky bordered pill capsules.
  */
 @Composable
 private fun EchoicBottomNavigationBar(
@@ -1269,115 +1278,93 @@ private fun EchoicBottomNavigationBar(
 ) {
     val reduceMotion = LocalMotionConfig.current.reduceMotion
     val haptic = LocalHapticFeedback.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(color = SubtleBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
-        NavigationBar(
-            containerColor = PitchBlack,
-            contentColor = AlabasterWhite,
-            tonalElevation = 0.dp,
-            windowInsets = WindowInsets.navigationBars,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("bottom_navigation_bar")
-        ) {
-            BottomNavTab.entries.forEach { tab ->
-                val isSelected = selectedTab == tab
-                val icon = when (tab) {
-                    BottomNavTab.HOME -> if (isSelected) Icons.Filled.Home else Icons.Outlined.Home
-                    BottomNavTab.SEARCH -> if (isSelected) Icons.Filled.Search else Icons.Outlined.Search
-                    BottomNavTab.LIBRARY -> if (isSelected) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic
-                    BottomNavTab.DOWNLOADS -> if (isSelected) Icons.Filled.Download else Icons.Outlined.Download
-                    BottomNavTab.SETTINGS -> if (isSelected) Icons.Filled.Settings else Icons.Outlined.Settings
-                }
 
-                val pillScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reduceMotion) 1.04f else 1f,
-                    animationSpec = MotionTokens.snappySpring(reduceMotion),
-                    label = "bottomNavPillScale"
-                )
-                val iconScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reduceMotion) 1.06f else 1f,
-                    animationSpec = MotionTokens.tactilePopSpring(reduceMotion),
-                    label = "bottomNavIconScale"
-                )
-                val pillBgColor by animateColorAsState(
-                    targetValue = if (isSelected) ElectricMint.copy(alpha = 0.16f) else Color.Transparent,
-                    animationSpec = MotionTokens.microTween(reduceMotion),
-                    label = "bottomNavPillBg"
-                )
-                val pillBorderColor by animateColorAsState(
-                    targetValue = if (isSelected) ElectricMint.copy(alpha = 0.58f) else Color.Transparent,
-                    animationSpec = MotionTokens.microTween(reduceMotion),
-                    label = "bottomNavPillBorder"
-                )
-                val iconTint by animateColorAsState(
-                    targetValue = if (isSelected) ElectricMint else MutedSlate,
-                    animationSpec = MotionTokens.microTween(reduceMotion),
-                    label = "bottomNavIconTint"
-                )
+    Surface(
+        color = PitchBlack,
+        contentColor = AlabasterWhite,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bottom_navigation_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                color = SubtleBorder.copy(alpha = 0.45f),
+                thickness = 0.5.dp
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(58.dp)
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomNavTab.entries.forEach { tab ->
+                    val isSelected = selectedTab == tab
+                    val icon = when (tab) {
+                        BottomNavTab.HOME -> if (isSelected) Icons.Filled.Home else Icons.Outlined.Home
+                        BottomNavTab.SEARCH -> if (isSelected) Icons.Filled.Search else Icons.Outlined.Search
+                        BottomNavTab.LIBRARY -> if (isSelected) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic
+                        BottomNavTab.DOWNLOADS -> if (isSelected) Icons.Filled.Download else Icons.Outlined.Download
+                        BottomNavTab.SETTINGS -> if (isSelected) Icons.Filled.Settings else Icons.Outlined.Settings
+                    }
 
-                NavigationBarItem(
-                    selected = isSelected,
-                    onClick = {
-                        if (!isSelected) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        onSelectTab(tab)
-                    },
-                    icon = {
-                        Box(
-                            modifier = Modifier
-                                .width(46.dp)
-                                .height(28.dp)
-                                .graphicsLayer {
-                                    scaleX = pillScale
-                                    scaleY = pillScale
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (isSelected && !reduceMotion) 1.06f else 1f,
+                        animationSpec = MotionTokens.snappySpring(reduceMotion),
+                        label = "bottomNavIconScale"
+                    )
+                    val contentTint by animateColorAsState(
+                        targetValue = if (isSelected) ElectricMint else MutedSlate.copy(alpha = 0.78f),
+                        animationSpec = MotionTokens.microTween(reduceMotion),
+                        label = "bottomNavTint"
+                    )
+                    val interactionSource = remember { MutableInteractionSource() }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null
+                            ) {
+                                if (!isSelected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                .clip(RoundedCornerShape(50))
-                                .background(pillBgColor)
-                                .border(
-                                    width = if (isSelected) 0.85.dp else 0.dp,
-                                    color = pillBorderColor,
-                                    shape = RoundedCornerShape(50)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = tab.label,
-                                tint = iconTint,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    }
-                            )
-                        }
-                    },
-                    label = {
+                                onSelectTab(tab)
+                            }
+                            .testTag("bottom_nav_tab_${tab.name.lowercase()}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = tab.label,
+                            tint = contentTint,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                        )
                         Text(
                             text = tab.shortLabel,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                fontSize = 10.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                letterSpacing = 0.1.sp
                             ),
-                            color = iconTint,
+                            color = contentTint,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
-                    },
-                    alwaysShowLabel = true,
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = ElectricMint,
-                        selectedTextColor = ElectricMint,
-                        indicatorColor = Color.Transparent,
-                        unselectedIconColor = MutedSlate,
-                        unselectedTextColor = MutedSlate
-                    ),
-                    modifier = Modifier.testTag("bottom_nav_tab_${tab.name.lowercase()}")
-                )
+                    }
+                }
             }
         }
     }

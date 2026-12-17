@@ -296,12 +296,12 @@ enum class StudioThemePreset(
     val vibeSubtitle: String,
     val isLight: Boolean = false
 ) {
-    OBSIDIAN_STUDIO("Obsidian Studio", "OLED black & Mint", isLight = false),
-    CHAMPAGNE_VINYL("Champagne Vinyl", "Espresso & Gold", isLight = false),
-    MIDNIGHT_VELVET("Midnight Velvet", "Nocturnal plum & Orchid", isLight = false),
-    NORDIC_FROST("Nordic Frost", "Fjord slate & Ice", isLight = false),
-    CRIMSON_VELVET("Crimson Velvet", "Carbon onyx & Ruby", isLight = false),
-    PAPER_DAYLIGHT("Paper Daylight", "Warm stone & Emerald", isLight = true)
+    OBSIDIAN_STUDIO("Dark", "Default dark", isLight = false),
+    CHAMPAGNE_VINYL("Warm", "Gold accent", isLight = false),
+    MIDNIGHT_VELVET("Violet", "Purple accent", isLight = false),
+    NORDIC_FROST("Ocean", "Blue accent", isLight = false),
+    CRIMSON_VELVET("Crimson", "Red accent", isLight = false),
+    PAPER_DAYLIGHT("Light", "Daylight mode", isLight = true)
 }
 
 @Immutable

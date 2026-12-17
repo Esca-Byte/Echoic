@@ -59,13 +59,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -151,12 +155,30 @@ internal fun LibraryTabScreenContent(
     onDiscoverMusicClick: () -> Unit
 ) {
     var playlistLinkInput by remember { mutableStateOf("") }
-    var isImporterExpanded by remember { mutableStateOf(false) }
+    var showImportSheet by remember { mutableStateOf(false) }
+    var librarySearchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(LibraryFilterCategory.ALL) }
     var likedSortOrder by remember { mutableStateOf(TrackSortOrder.DEFAULT) }
-    val sortedFavoriteSongs = remember(favoriteSongs, likedSortOrder, downloadedSongIds) {
-        sortTracksByOrder(favoriteSongs, likedSortOrder, downloadedSongIds)
+    val normalizedQuery = remember(librarySearchQuery) { librarySearchQuery.trim().lowercase() }
+    val filteredPlaylists = remember(importedPlaylists, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) importedPlaylists else importedPlaylists.filter {
+            it.title.lowercase().contains(normalizedQuery) ||
+                it.sourcePlatform.lowercase().contains(normalizedQuery)
+        }
     }
+    val filteredArtists = remember(followedArtists, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) followedArtists else followedArtists.filter {
+            it.name.lowercase().contains(normalizedQuery)
+        }
+    }
+    val sortedFavoriteSongs = remember(favoriteSongs, likedSortOrder, downloadedSongIds, normalizedQuery) {
+        val base = sortTracksByOrder(favoriteSongs, likedSortOrder, downloadedSongIds)
+        if (normalizedQuery.isEmpty()) base else base.filter {
+            it.title.lowercase().contains(normalizedQuery) ||
+                it.artist.lowercase().contains(normalizedQuery)
+        }
+    }
+    val showLibrarySearch = (importedPlaylists.size + favoriteSongs.size) >= 5 || librarySearchQuery.isNotBlank()
     val clipboardManager = LocalClipboardManager.current
 
     val pinnedSet = remember(pinnedPlaylistIds) { pinnedPlaylistIds.toSet() }
@@ -183,7 +205,7 @@ internal fun LibraryTabScreenContent(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-        // 1. Clean Editorial Header + Compact Action Triggers + Expandable URL Importer
+        // 1. Clean Library Header + Compact Action Triggers (Import opens a ModalBottomSheet right in view)
         item(key = "library_editorial_header", contentType = "library_header") {
             Column(
                 modifier = Modifier
@@ -203,7 +225,7 @@ internal fun LibraryTabScreenContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Your Library",
+                            text = "Library",
                             style = MaterialTheme.typography.headlineLarge.copy(
                                 fontWeight = FontWeight.ExtraBold
                             ),
@@ -212,10 +234,8 @@ internal fun LibraryTabScreenContent(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${importedPlaylists.size} playlists · ${favoriteSongs.size} liked · ${followedArtists.size} artists",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily
-                            ),
+                            text = "${importedPlaylists.size} playlists · ${favoriteSongs.size} liked",
+                            style = MaterialTheme.typography.labelMedium,
                             color = MutedSlate,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -223,53 +243,34 @@ internal fun LibraryTabScreenContent(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            color = if (isImporterExpanded) ElectricMint.copy(alpha = 0.16f) else CarbonSurface,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(50))
-                                .clickable { isImporterExpanded = !isImporterExpanded }
-                                .testTag("library_toggle_import_bar_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Link,
-                                    contentDescription = "Import playlist URL",
-                                    tint = ElectricMint,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "Import",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = if (isImporterExpanded) ElectricMint else AlabasterWhite,
-                                    maxLines = 1
-                                )
-                            }
-                        }
+                        SoftTonalCircleIconButton(
+                            icon = Icons.Outlined.Link,
+                            contentDescription = "Import playlist link",
+                            onClick = { showImportSheet = true },
+                            size = 40.dp,
+                            iconSize = 19.dp,
+                            isActive = isImportingPlaylist,
+                            activeTint = ElectricMint,
+                            inactiveTint = AlabasterWhite,
+                            containerColor = CarbonSurface,
+                            modifier = Modifier.testTag("library_toggle_import_bar_button")
+                        )
 
                         Surface(
                             color = ElectricMint,
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(50))
                                 .clickable { onOpenCreatePlaylistDialog() }
                                 .testTag("library_create_custom_playlist_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -277,12 +278,12 @@ internal fun LibraryTabScreenContent(
                                     imageVector = Icons.Filled.Add,
                                     contentDescription = "New playlist",
                                     tint = ThemeOnPrimary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                                 Text(
                                     text = "New",
                                     style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontWeight = FontWeight.Bold
                                     ),
                                     color = ThemeOnPrimary,
                                     maxLines = 1
@@ -292,148 +293,54 @@ internal fun LibraryTabScreenContent(
                     }
                 }
 
-                // Expandable Drawer for Pasting Playlist Links
-                AnimatedVisibility(
-                    visible = isImporterExpanded || isImportingPlaylist,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Surface(
-                        color = CarbonSurface,
-                        shape = RoundedCornerShape(18.dp),
+                if (showLibrarySearch) {
+                    OutlinedTextField(
+                        value = librarySearchQuery,
+                        onValueChange = { librarySearchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Filter playlists, artists or liked songs",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MutedSlate.copy(alpha = 0.75f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MutedSlate,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (librarySearchQuery.isNotEmpty()) {
+                                SoftTonalCircleIconButton(
+                                    icon = Icons.Outlined.Clear,
+                                    contentDescription = "Clear filter",
+                                    onClick = { librarySearchQuery = "" },
+                                    size = 32.dp,
+                                    iconSize = 16.dp,
+                                    containerColor = Color.Transparent
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = CarbonSurface,
+                            unfocusedContainerColor = CarbonSurface,
+                            focusedBorderColor = ElectricMint,
+                            unfocusedBorderColor = SubtleBorder.copy(alpha = 0.65f),
+                            focusedTextColor = AlabasterWhite,
+                            unfocusedTextColor = AlabasterWhite,
+                            cursorColor = ElectricMint
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(
-                                width = 0.75.dp,
-                                color = ElectricMint.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(18.dp)
-                            )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Paste a public Amazon Music, Spotify, YouTube Music, JioSaavn, or Deezer playlist URL",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MutedSlate
-                            )
-
-                            OutlinedTextField(
-                                value = playlistLinkInput,
-                                onValueChange = { playlistLinkInput = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("library_playlist_link_input"),
-                                placeholder = {
-                                    Text(
-                                        text = "https://music.amazon.com/playlists/...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MutedSlate.copy(alpha = 0.7f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = CarbonElevated,
-                                    unfocusedContainerColor = CarbonElevated,
-                                    focusedBorderColor = ElectricMint,
-                                    unfocusedBorderColor = SubtleBorder,
-                                    focusedTextColor = AlabasterWhite,
-                                    unfocusedTextColor = AlabasterWhite,
-                                    cursorColor = ElectricMint
-                                ),
-                                trailingIcon = {
-                                    if (playlistLinkInput.isNotBlank()) {
-                                        SoftTonalCircleIconButton(
-                                            icon = Icons.Outlined.Clear,
-                                            contentDescription = "Clear link",
-                                            onClick = { playlistLinkInput = "" },
-                                            size = 32.dp,
-                                            iconSize = 16.dp,
-                                            containerColor = Color.Transparent
-                                        )
-                                    } else {
-                                        SoftTonalCircleIconButton(
-                                            icon = Icons.Outlined.ContentPaste,
-                                            contentDescription = "Paste link from clipboard",
-                                            onClick = {
-                                                val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
-                                                if (clipText.isNotBlank()) {
-                                                    playlistLinkInput = clipText
-                                                }
-                                            },
-                                            size = 34.dp,
-                                            iconSize = 17.dp,
-                                            inactiveTint = ElectricMint,
-                                            containerColor = CarbonElevated,
-                                            modifier = Modifier.testTag("library_paste_link_button")
-                                        )
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(
-                                    onDone = {
-                                        if (playlistLinkInput.isNotBlank() && !isImportingPlaylist) {
-                                            onImportPlaylistUrl(playlistLinkInput) {
-                                                playlistLinkInput = ""
-                                                isImporterExpanded = false
-                                            }
-                                        }
-                                    }
-                                )
-                            )
-
-                            Button(
-                                onClick = {
-                                    onImportPlaylistUrl(playlistLinkInput) {
-                                        playlistLinkInput = ""
-                                        isImporterExpanded = false
-                                    }
-                                },
-                                enabled = playlistLinkInput.isNotBlank() && !isImportingPlaylist,
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElectricMint,
-                                    contentColor = ThemeOnPrimary,
-                                    disabledContainerColor = CarbonElevated,
-                                    disabledContentColor = MutedSlate
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .testTag("library_import_playlist_button")
-                            ) {
-                                if (isImportingPlaylist) {
-                                    CircularProgressIndicator(
-                                        color = ThemeOnPrimary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Importing Playlist...",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Add Playlist to Library",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                            .testTag("library_quick_search_input")
+                    )
                 }
             }
         }
@@ -649,7 +556,7 @@ internal fun LibraryTabScreenContent(
                         modifier = Modifier.testTag("library_favorite_artists_row")
                     ) {
                         items(
-                            items = followedArtists,
+                            items = filteredArtists,
                             key = { "fav_artist_${it.name}" }
                         ) { artist ->
                             Column(
@@ -701,7 +608,7 @@ internal fun LibraryTabScreenContent(
                 }
             } else {
                 items(
-                    items = followedArtists,
+                    items = filteredArtists,
                     key = { "fav_artist_list_${it.name}" },
                     contentType = { "library_artist_row" }
                 ) { artist ->
@@ -1003,34 +910,62 @@ internal fun LibraryTabScreenContent(
                         ),
                         color = AlabasterWhite
                     )
-                    Text(
-                        text = "${importedPlaylists.size} saved",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily
-                        ),
-                        color = MutedSlate
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Import link",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = ElectricMint,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable { showImportSheet = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("library_section_import_link_button")
+                        )
+                        Text(
+                            text = "${filteredPlaylists.size} saved",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MutedSlate
+                        )
+                    }
                 }
             }
 
-            if (importedPlaylists.isEmpty()) {
+            if (filteredPlaylists.isEmpty()) {
                 item(key = "library_empty_playlists", contentType = "empty_state") {
                     LibraryEmptyStateCard(
                         icon = Icons.Outlined.LibraryMusic,
                         accentColor = ElectricMint,
-                        title = "Build Your Collection",
-                        subtitle = "Create a custom playlist or import links from Amazon Music, Spotify, YouTube Music, JioSaavn, or Deezer.",
-                        primaryActionLabel = "Import Link",
-                        primaryActionIcon = Icons.Outlined.Link,
-                        onPrimaryAction = { isImporterExpanded = true },
-                        secondaryActionLabel = "+ New Playlist",
-                        onSecondaryAction = onOpenCreatePlaylistDialog,
+                        title = if (normalizedQuery.isNotEmpty()) "No Matching Playlists" else "Build Your Collection",
+                        subtitle = if (normalizedQuery.isNotEmpty()) {
+                            "No saved playlists match \"$librarySearchQuery\"."
+                        } else {
+                            "Create a playlist or import one from Amazon Music, Spotify, YouTube Music, JioSaavn, or Deezer."
+                        },
+                        primaryActionLabel = if (normalizedQuery.isNotEmpty()) "Clear Filter" else "Import Link",
+                        primaryActionIcon = if (normalizedQuery.isNotEmpty()) Icons.Outlined.Clear else Icons.Outlined.Link,
+                        onPrimaryAction = {
+                            if (normalizedQuery.isNotEmpty()) {
+                                librarySearchQuery = ""
+                            } else {
+                                showImportSheet = true
+                            }
+                        },
+                        secondaryActionLabel = if (normalizedQuery.isNotEmpty()) null else "+ New Playlist",
+                        onSecondaryAction = if (normalizedQuery.isNotEmpty()) null else onOpenCreatePlaylistDialog,
                         testTag = "library_empty_playlists_card"
                     )
                 }
             } else {
                 items(
-                    items = importedPlaylists,
+                    items = filteredPlaylists,
                     key = { pl -> "lib_imported_pl_${pl.id}" },
                     contentType = { "library_playlist_row" }
                 ) { playlist ->
@@ -1420,6 +1355,180 @@ internal fun LibraryTabScreenContent(
                 }
             }
         }
+        }
+
+        if (showImportSheet || isImportingPlaylist) {
+            ImportPlaylistBottomSheet(
+                playlistLinkInput = playlistLinkInput,
+                onPlaylistLinkChange = { playlistLinkInput = it },
+                isImporting = isImportingPlaylist,
+                onPasteFromClipboard = {
+                    val clipText = clipboardManager.getText()?.text?.trim().orEmpty()
+                    if (clipText.isNotBlank()) {
+                        playlistLinkInput = clipText
+                    }
+                },
+                onImport = {
+                    if (playlistLinkInput.isNotBlank() && !isImportingPlaylist) {
+                        onImportPlaylistUrl(playlistLinkInput) {
+                            playlistLinkInput = ""
+                            showImportSheet = false
+                        }
+                    }
+                },
+                onDismiss = {
+                    if (!isImportingPlaylist) {
+                        showImportSheet = false
+                    }
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ImportPlaylistBottomSheet(
+    playlistLinkInput: String,
+    onPlaylistLinkChange: (String) -> Unit,
+    isImporting: Boolean,
+    onPasteFromClipboard: () -> Unit,
+    onImport: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val supportedPlatforms = remember {
+        listOf("Spotify", "YouTube Music", "Amazon Music", "JioSaavn", "Deezer")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = CarbonSurface,
+        contentColor = AlabasterWhite
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+                .testTag("library_import_playlist_sheet"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Import Playlist",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = AlabasterWhite
+                )
+                Text(
+                    text = "Paste a public playlist link from any supported app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSlate
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                supportedPlatforms.forEach { platform ->
+                    PlatformBadgePill(platform = platform)
+                }
+            }
+
+            OutlinedTextField(
+                value = playlistLinkInput,
+                onValueChange = onPlaylistLinkChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("library_playlist_link_input"),
+                placeholder = {
+                    Text(
+                        text = "https://open.spotify.com/playlist/...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSlate.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CarbonElevated,
+                    unfocusedContainerColor = CarbonElevated,
+                    focusedBorderColor = ElectricMint,
+                    unfocusedBorderColor = SubtleBorder,
+                    focusedTextColor = AlabasterWhite,
+                    unfocusedTextColor = AlabasterWhite,
+                    cursorColor = ElectricMint
+                ),
+                trailingIcon = {
+                    if (playlistLinkInput.isNotBlank()) {
+                        SoftTonalCircleIconButton(
+                            icon = Icons.Outlined.Clear,
+                            contentDescription = "Clear link",
+                            onClick = { onPlaylistLinkChange("") },
+                            size = 32.dp,
+                            iconSize = 16.dp,
+                            containerColor = Color.Transparent
+                        )
+                    } else {
+                        SoftTonalCircleIconButton(
+                            icon = Icons.Outlined.ContentPaste,
+                            contentDescription = "Paste link from clipboard",
+                            onClick = onPasteFromClipboard,
+                            size = 34.dp,
+                            iconSize = 17.dp,
+                            inactiveTint = ElectricMint,
+                            containerColor = CarbonElevated,
+                            modifier = Modifier.testTag("library_paste_link_button")
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onImport() })
+            )
+
+            Button(
+                onClick = onImport,
+                enabled = playlistLinkInput.isNotBlank() && !isImporting,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricMint,
+                    contentColor = ThemeOnPrimary,
+                    disabledContainerColor = CarbonElevated,
+                    disabledContentColor = MutedSlate
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("library_import_playlist_button")
+            ) {
+                if (isImporting) {
+                    CircularProgressIndicator(
+                        color = ThemeOnPrimary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Importing Playlist...",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Import to Library",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
         }
     }
 }

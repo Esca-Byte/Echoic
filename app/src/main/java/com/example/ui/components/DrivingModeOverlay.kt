@@ -3,15 +3,18 @@ package com.example.ui.components
 import android.app.Activity
 import android.content.Intent
 import android.speech.RecognizerIntent
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,14 +50,25 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -65,22 +79,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.SongItem
-import com.example.ui.theme.AlabasterWhite
-import com.example.ui.theme.CarbonElevated
 import com.example.ui.theme.CarbonSurface
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricMint
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.MutedSlate
+import com.example.ui.theme.LocalMotionConfig
+import com.example.ui.theme.MotionTokens
 import com.example.ui.theme.PitchBlack
-import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.SunsetCoral
 import com.example.ui.theme.ThemeOnPrimary
+import com.example.ui.theme.rubberBandDrag
+import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
 
 /**
- * Simplified high-contrast Driving / Car Mode overlay with oversized Play/Pause,
- * Previous/Next, Favorite, and zero-permission Voice Search controls.
+ * Road-safe high-contrast Driving / Car Mode overlay:
+ * - Keeps screen awake while active (FLAG_KEEP_SCREEN_ON)
+ * - Swipe left/right on the center stage to skip Next/Previous without looking
+ * - Tap artwork to Play/Pause
+ * - Live progress bar with clear elapsed/total timestamps and Up Next preview
+ * - Oversized Play/Pause, Previous, Next, Favorite, and one-tap Voice Search buttons
  */
 @Composable
 fun DrivingModeOverlay(
@@ -88,6 +107,7 @@ fun DrivingModeOverlay(
     isPlaying: Boolean,
     progressProvider: () -> Long,
     durationProvider: () -> Long,
+    nextTrack: SongItem? = null,
     onTogglePlayPause: () -> Unit,
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
@@ -100,8 +120,26 @@ fun DrivingModeOverlay(
 
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val reduceMotion = LocalMotionConfig.current.reduceMotion
+    val coroutineScope = rememberCoroutineScope()
     val voicePrompt = stringResource(R.string.voice_search_prompt)
     val voiceUnavailableText = stringResource(R.string.voice_search_unavailable)
+
+    // Keep the screen awake while Driving Mode is visible
+    DisposableEffect(context) {
+        val window = (context as? Activity)?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    val (ambientPrimary, ambientSecondary) = rememberDynamicArtworkGlow(currentTrack?.artworkUrl.orEmpty())
+    val swipeOffsetX = remember(currentTrack?.id) { Animatable(0f) }
+    var rawSwipeX by remember(currentTrack?.id) { mutableFloatStateOf(0f) }
+    var triggeredSwipeHaptic by remember(currentTrack?.id) { mutableStateOf(false) }
+    val skipThresholdPx = with(density) { 82.dp.toPx() }
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -121,7 +159,16 @@ fun DrivingModeOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF05070A))
+            .background(Color(0xFF06080C))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        ambientPrimary.copy(alpha = 0.22f),
+                        ambientSecondary.copy(alpha = 0.08f),
+                        Color(0xFF06080C)
+                    )
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("driving_mode_overlay"),
@@ -131,7 +178,7 @@ fun DrivingModeOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 580.dp)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -142,9 +189,9 @@ fun DrivingModeOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = ElectricMint.copy(alpha = 0.16f),
+                    color = Color(0xFF141922),
                     shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, ElectricMint.copy(alpha = 0.65f))
+                    border = BorderStroke(1.dp, ElectricMint.copy(alpha = 0.55f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -162,7 +209,7 @@ fun DrivingModeOverlay(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.sp
+                                letterSpacing = 0.9.sp
                             ),
                             color = ElectricMint
                         )
@@ -178,13 +225,13 @@ fun DrivingModeOverlay(
                         contentColor = Color.White
                     ),
                     modifier = Modifier
-                        .heightIn(min = 50.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("driving_mode_exit_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -194,34 +241,81 @@ fun DrivingModeOverlay(
                 }
             }
 
-            // Center Track Focus: High-Contrast Cover, Title & Progress Bar
+            // Center Track Focus: Swipe Left/Right to Skip, Tap Art to Play/Pause
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .pointerInput(currentTrack?.id) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                triggeredSwipeHaptic = false
+                                coroutineScope.launch { swipeOffsetX.stop() }
+                                rawSwipeX = swipeOffsetX.value
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                rawSwipeX += dragAmount
+                                val damped = rubberBandDrag(
+                                    rawOffset = rawSwipeX,
+                                    softLimit = skipThresholdPx,
+                                    maxOverflow = skipThresholdPx * 0.6f
+                                )
+                                coroutineScope.launch { swipeOffsetX.snapTo(damped) }
+                                if (!triggeredSwipeHaptic && abs(damped) >= skipThresholdPx) {
+                                    triggeredSwipeHaptic = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                            },
+                            onDragEnd = {
+                                val finalX = swipeOffsetX.value
+                                rawSwipeX = 0f
+                                if (finalX <= -skipThresholdPx) {
+                                    onSkipNext()
+                                } else if (finalX >= skipThresholdPx) {
+                                    onSkipPrevious()
+                                }
+                                coroutineScope.launch {
+                                    swipeOffsetX.animateTo(0f, MotionTokens.fluidSpring(reduceMotion))
+                                }
+                            },
+                            onDragCancel = {
+                                rawSwipeX = 0f
+                                coroutineScope.launch {
+                                    swipeOffsetX.animateTo(0f, MotionTokens.fluidSpring(reduceMotion))
+                                }
+                            }
+                        )
+                    }
+                    .graphicsLayer {
+                        translationX = swipeOffsetX.value
+                        if (!reduceMotion) {
+                            rotationZ = (swipeOffsetX.value / skipThresholdPx).coerceIn(-1.4f, 1.4f) * 2.5f
+                        }
+                    }
+                    .padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (currentTrack != null && currentTrack.artworkUrl.isNotBlank()) {
-                    OptimizedArtworkImage(
-                        artworkUrl = currentTrack.artworkUrl,
-                        contentDescription = currentTrack.title,
-                        targetSizeDp = 164.dp,
-                        modifier = Modifier
-                            .size(164.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(CarbonSurface)
-                            .border(1.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(144.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color(0xFF141820))
-                            .border(1.5.dp, ElectricMint.copy(alpha = 0.5f), RoundedCornerShape(24.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
+                Box(
+                    modifier = Modifier
+                        .size(168.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(CarbonSurface)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(26.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTogglePlayPause()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (currentTrack != null && currentTrack.artworkUrl.isNotBlank()) {
+                        OptimizedArtworkImage(
+                            artworkUrl = currentTrack.artworkUrl,
+                            contentDescription = currentTrack.title,
+                            targetSizeDp = 168.dp,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
                         Icon(
                             imageVector = Icons.Filled.DirectionsCar,
                             contentDescription = null,
@@ -234,7 +328,7 @@ fun DrivingModeOverlay(
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = currentTrack?.title ?: "Ready to Drive",
@@ -248,7 +342,7 @@ fun DrivingModeOverlay(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = currentTrack?.artist ?: "Tap Voice Search to play any song or artist",
+                        text = currentTrack?.artist ?: "Tap Voice Search to play a song",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Medium
@@ -258,28 +352,98 @@ fun DrivingModeOverlay(
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center
                     )
+                    Text(
+                        text = "Swipe left or right to skip · Tap cover to play/pause",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF7D8BA1),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                // High-visibility progress bar
+                // High-visibility progress bar with timestamps
                 if (currentTrack != null) {
+                    val elapsedMs = progressProvider().coerceAtLeast(0L)
+                    val totalMs = durationProvider().coerceAtLeast(1L)
                     val trackBg = Color(0xFF232A36)
                     val accent = ElectricMint
-                    Canvas(
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp)
-                            .height(7.dp)
+                            .padding(horizontal = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val total = durationProvider().coerceAtLeast(1L).toFloat()
-                        val cur = progressProvider().coerceIn(0L, total.toLong()).toFloat()
-                        val frac = (cur / total).coerceIn(0f, 1f)
-                        val r = CornerRadius(size.height / 2f, size.height / 2f)
-                        drawRoundRect(color = trackBg, size = size, cornerRadius = r)
-                        if (frac > 0f) {
-                            drawRoundRect(
-                                color = accent,
-                                size = Size((size.width * frac).coerceAtLeast(size.height), size.height),
-                                cornerRadius = r
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                        ) {
+                            val frac = (elapsedMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+                            val r = CornerRadius(size.height / 2f, size.height / 2f)
+                            drawRoundRect(color = trackBg, size = size, cornerRadius = r)
+                            if (frac > 0f) {
+                                drawRoundRect(
+                                    color = accent,
+                                    size = Size((size.width * frac).coerceAtLeast(size.height), size.height),
+                                    cornerRadius = r
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = formatDurationTimestamp(elapsedMs),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color(0xFFB8C4D4)
+                            )
+                            Text(
+                                text = formatDurationTimestamp(totalMs),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color(0xFF7D8BA1)
+                            )
+                        }
+                    }
+                }
+
+                // Up Next Preview Strip
+                if (nextTrack != null) {
+                    Surface(
+                        color = Color(0xFF121720),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "NEXT",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = CyberCyan
+                            )
+                            Text(
+                                text = "${nextTrack.title} · ${nextTrack.artist}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = Color(0xFFD5DFEC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
@@ -315,7 +479,7 @@ fun DrivingModeOverlay(
 
                 Box(
                     modifier = Modifier
-                        .size(102.dp)
+                        .size(100.dp)
                         .clip(CircleShape)
                         .background(ElectricMint)
                         .clickable {
@@ -359,7 +523,7 @@ fun DrivingModeOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp),
+                    .padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -386,13 +550,13 @@ fun DrivingModeOverlay(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(66.dp)
+                        .height(64.dp)
                         .testTag("driving_mode_voice_search_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Mic,
                         contentDescription = null,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
@@ -408,7 +572,7 @@ fun DrivingModeOverlay(
                     val isFav = currentTrack.isFavorite
                     Box(
                         modifier = Modifier
-                            .size(66.dp)
+                            .size(64.dp)
                             .clip(RoundedCornerShape(22.dp))
                             .background(
                                 if (isFav) SunsetCoral.copy(alpha = 0.22f) else Color(0xFF171D27)
