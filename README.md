@@ -1,4 +1,8 @@
-# Echoic
+<div align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Echoic App Logo" width="120" height="120" />
+  <h1>Echoic</h1>
+  <p><strong>Ad-free native Android music streaming with synchronized karaoke lyrics, studio DSP, offline downloads, and Driving Mode.</strong></p>
+</div>
 
 **Echoic** is an ad-free, native Android music streaming app built with Jetpack Compose, Material 3, and Media3 ExoPlayer. It delivers full-length playback, synchronized karaoke lyrics, studio-grade audio DSP, offline downloads, and effortless playlist management out of the box.
 
