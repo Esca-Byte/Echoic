@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.content.ComponentName
+import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,7 +14,10 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import android.content.Context
+import com.example.data.local.EchoicLibraryBackup
+import com.example.data.local.LibraryBackupManager
 import com.example.data.local.MusicDatabase
+import com.example.data.local.PersistedAudioSettings
 import com.example.data.local.PlaybackSessionStore
 import com.example.data.model.AlbumDetailData
 import com.example.data.model.AlbumReleaseItem
@@ -601,6 +605,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     is PlaybackService.ServicePlaybackEvent.ShuffleToggled -> {
                         toggleShuffle(forceValue = event.isShuffled)
                         showStatusMessage(if (event.isShuffled) "Shuffle On" else "Shuffle Off")
+                    }
+                    is PlaybackService.ServicePlaybackEvent.SponsorSegmentSkipped -> {
+                        showStatusMessage("Skipped ${event.label}")
                     }
                     PlaybackService.ServicePlaybackEvent.SleepTimerEndedTrack -> {
                         _isPlaying.value = false
@@ -2121,6 +2128,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 putInt(PlaybackService.ARG_LOUDNESS_GAIN_MB, eq.loudnessTargetGainMb)
             }
         )
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_SPONSORBLOCK_ENABLED,
+            Bundle().apply { putBoolean(PlaybackService.ARG_SPONSORBLOCK_ENABLED, eq.sponsorBlockEnabled) }
+        )
         controller.playbackParameters = PlaybackParameters(_playbackSpeed.value, _playbackPitch.value)
         sendServiceCustomCommand(
             PlaybackService.CMD_REFRESH_SHUFFLE_ICON,
@@ -3312,6 +3323,117 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         persistAudioConsoleSettings()
+    }
+
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        _equalizerState.value = _equalizerState.value.copy(sponsorBlockEnabled = enabled)
+        sendServiceCustomCommand(
+            PlaybackService.CMD_SET_SPONSORBLOCK_ENABLED,
+            Bundle().apply { putBoolean(PlaybackService.ARG_SPONSORBLOCK_ENABLED, enabled) }
+        )
+        persistAudioConsoleSettings()
+        showStatusMessage(if (enabled) "SponsorBlock auto-skip on" else "SponsorBlock auto-skip off")
+    }
+
+    fun exportLibraryBackupToUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val eq = _equalizerState.value
+                val backup = EchoicLibraryBackup(
+                    appVersion = GitHubUpdateChecker.getInstalledVersionName(app),
+                    favoriteSongs = favoriteSongs.value,
+                    playlists = importedPlaylists.value,
+                    followedArtists = _followedArtists.value,
+                    audioSettings = PersistedAudioSettings(
+                        isEqEnabled = eq.isEnabled,
+                        bandLevelsMb = eq.bands.map { it.currentLevelMb.toInt() },
+                        bassBoostStrength = eq.bassBoostStrength,
+                        activePreset = eq.activePreset,
+                        crossfadeSeconds = eq.crossfadeSeconds,
+                        gaplessPlayback = eq.gaplessPlayback,
+                        loudnessNormalizationEnabled = eq.loudnessNormalizationEnabled,
+                        loudnessTargetGainMb = eq.loudnessTargetGainMb,
+                        playbackSpeed = _playbackSpeed.value,
+                        playbackPitch = _playbackPitch.value,
+                        sponsorBlockEnabled = eq.sponsorBlockEnabled
+                    )
+                )
+                val payload = LibraryBackupManager.encodeBackupJson(backup)
+                app.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(payload.toByteArray(Charsets.UTF_8))
+                } ?: error("Could not open file for writing")
+                Triple(backup.favoriteSongs.size, backup.playlists.size, backup.followedArtists.size)
+            }.onSuccess { (favs, pls, artists) ->
+                showStatusMessage("Backup saved ($favs liked · $pls playlists · $artists artists)")
+            }.onFailure { err ->
+                showStatusMessage(err.message ?: "Could not export backup")
+            }
+        }
+    }
+
+    fun importLibraryBackupFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val rawText = app.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("Could not read selected file")
+
+                if (LibraryBackupManager.isLikelyM3uContent(rawText)) {
+                    val m3uPlaylist = LibraryBackupManager.parseM3uPlaylist(rawText)
+                    require(m3uPlaylist.preloadedTracks.isNotEmpty()) {
+                        "No tracks found in this M3U playlist"
+                    }
+                    repository.restoreFavoritesAndPlaylistsFromBackup(
+                        favorites = emptyList(),
+                        playlists = listOf(m3uPlaylist)
+                    )
+                    "Imported M3U \"${m3uPlaylist.title}\" (${m3uPlaylist.trackCount} tracks)"
+                } else {
+                    val backup = LibraryBackupManager.decodeBackupJson(rawText).getOrThrow()
+                    val (restoredFavs, restoredPlaylists) = repository.restoreFavoritesAndPlaylistsFromBackup(
+                        favorites = backup.favoriteSongs,
+                        playlists = backup.playlists
+                    )
+                    if (backup.followedArtists.isNotEmpty()) {
+                        val merged = (_followedArtists.value + backup.followedArtists)
+                            .distinctBy { it.name.lowercase() }
+                        _followedArtists.value = merged
+                        saveFollowedArtistsToPrefs(merged)
+                    }
+                    val restoredBands = defaultEqBands().mapIndexed { idx, band ->
+                        val lvl = backup.audioSettings.bandLevelsMb.getOrElse(idx) { band.currentLevelMb.toInt() }
+                            .coerceIn(band.minLevelMb.toInt(), band.maxLevelMb.toInt())
+                            .toShort()
+                        band.copy(currentLevelMb = lvl)
+                    }
+                    val restoredEq = EqualizerState(
+                        isEnabled = backup.audioSettings.isEqEnabled,
+                        bands = restoredBands,
+                        bassBoostStrength = backup.audioSettings.bassBoostStrength.coerceIn(0, 1000),
+                        activePreset = backup.audioSettings.activePreset.ifBlank { "Studio Warmth" },
+                        autoQueueRadio = true,
+                        crossfadeSeconds = backup.audioSettings.crossfadeSeconds.coerceIn(0, 12),
+                        gaplessPlayback = backup.audioSettings.gaplessPlayback,
+                        loudnessNormalizationEnabled = backup.audioSettings.loudnessNormalizationEnabled,
+                        loudnessTargetGainMb = backup.audioSettings.loudnessTargetGainMb.coerceIn(0, 800),
+                        playbackSpeed = backup.audioSettings.playbackSpeed.coerceIn(0.5f, 2.0f),
+                        playbackPitch = backup.audioSettings.playbackPitch.coerceIn(0.75f, 1.5f),
+                        sponsorBlockEnabled = backup.audioSettings.sponsorBlockEnabled
+                    )
+                    _equalizerState.value = restoredEq
+                    _playbackSpeed.value = restoredEq.playbackSpeed
+                    _playbackPitch.value = restoredEq.playbackPitch
+                    PlaybackSessionStore.saveAudioSettings(app, restoredEq)
+                    "Restored $restoredFavs liked songs & $restoredPlaylists playlists"
+                }
+            }.onSuccess { message ->
+                showStatusMessage(message)
+            }.onFailure { err ->
+                showStatusMessage(err.message ?: "Could not restore backup file")
+            }
+        }
     }
 
     fun setDrivingModeActive(active: Boolean) {

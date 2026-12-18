@@ -33,7 +33,8 @@ data class PersistedAudioSettings(
     val loudnessNormalizationEnabled: Boolean = false,
     val loudnessTargetGainMb: Int = 350,
     val playbackSpeed: Float = 1.0f,
-    val playbackPitch: Float = 1.0f
+    val playbackPitch: Float = 1.0f,
+    val sponsorBlockEnabled: Boolean = true
 )
 
 object PlaybackSessionStore {
@@ -120,7 +121,8 @@ object PlaybackSessionStore {
             loudnessNormalizationEnabled = eqState.loudnessNormalizationEnabled,
             loudnessTargetGainMb = eqState.loudnessTargetGainMb.coerceIn(0, 800),
             playbackSpeed = eqState.playbackSpeed.coerceIn(0.5f, 2.0f),
-            playbackPitch = eqState.playbackPitch.coerceIn(0.75f, 1.5f)
+            playbackPitch = eqState.playbackPitch.coerceIn(0.75f, 1.5f),
+            sponsorBlockEnabled = eqState.sponsorBlockEnabled
         )
         runCatching {
             val encoded = json.encodeToString(payload)
@@ -158,7 +160,8 @@ object PlaybackSessionStore {
             loudnessNormalizationEnabled = parsed.loudnessNormalizationEnabled,
             loudnessTargetGainMb = parsed.loudnessTargetGainMb.coerceIn(0, 800),
             playbackSpeed = parsed.playbackSpeed.coerceIn(0.5f, 2.0f),
-            playbackPitch = parsed.playbackPitch.coerceIn(0.75f, 1.5f)
+            playbackPitch = parsed.playbackPitch.coerceIn(0.75f, 1.5f),
+            sponsorBlockEnabled = parsed.sponsorBlockEnabled
         )
     }
 

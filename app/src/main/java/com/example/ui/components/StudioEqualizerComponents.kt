@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,14 +40,20 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Equalizer
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -124,6 +134,9 @@ fun StudioEqualizerConsole(
     onSetGaplessPlayback: (Boolean) -> Unit = {},
     onSetLoudnessNormalizationEnabled: (Boolean) -> Unit = {},
     onSetLoudnessTargetGainMb: (Int) -> Unit = {},
+    onSetSponsorBlockEnabled: (Boolean) -> Unit = {},
+    onExportLibraryBackup: (Uri) -> Unit = {},
+    onImportLibraryBackup: (Uri) -> Unit = {},
     themeState: AppThemeState = AppThemeState(),
     onSelectThemePreset: (StudioThemePreset) -> Unit = {},
     onSetAmoledPureBlack: (Boolean) -> Unit = {},
@@ -240,6 +253,7 @@ fun StudioEqualizerConsole(
                     onSetGaplessPlayback = onSetGaplessPlayback,
                     onSetLoudnessNormEnabled = onSetLoudnessNormalizationEnabled,
                     onSetLoudnessGainMb = onSetLoudnessTargetGainMb,
+                    onSetSponsorBlockEnabled = onSetSponsorBlockEnabled,
                     onSetSpeed = onSetSpeed,
                     onSetPitch = onSetPitch
                 )
@@ -717,6 +731,14 @@ fun StudioEqualizerConsole(
                 }
             }
 
+            // 4.5 Library Backup & Restore (JSON / M3U)
+            item(key = "studio_backup_restore_card") {
+                BackupAndRestoreCard(
+                    onExportBackup = onExportLibraryBackup,
+                    onImportBackup = onImportLibraryBackup
+                )
+            }
+
             // 5. GitHub Releases App Update & Repo Card (when not already shown at top)
             if (!appUpdateInfo.isUpdateAvailable) {
                 item(key = "studio_app_update_card") {
@@ -739,6 +761,7 @@ private fun PlaybackAndDynamicsCard(
     onSetGaplessPlayback: (Boolean) -> Unit,
     onSetLoudnessNormEnabled: (Boolean) -> Unit,
     onSetLoudnessGainMb: (Int) -> Unit,
+    onSetSponsorBlockEnabled: (Boolean) -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSetPitch: (Float) -> Unit
 ) {
@@ -936,6 +959,43 @@ private fun PlaybackAndDynamicsCard(
                 )
             }
 
+            // SponsorBlock Auto-Skip Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Skip Non-Music Segments",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = "Auto-skip intros, outros & talking parts via SponsorBlock",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+                }
+                Switch(
+                    checked = equalizerState.sponsorBlockEnabled,
+                    onCheckedChange = onSetSponsorBlockEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ThemeOnPrimary,
+                        checkedTrackColor = ElectricMint,
+                        uncheckedThumbColor = MutedSlate,
+                        uncheckedTrackColor = CarbonElevated,
+                        uncheckedBorderColor = SubtleBorder
+                    ),
+                    modifier = Modifier.testTag("settings_sponsorblock_switch")
+                )
+            }
+
             HorizontalDivider(thickness = 0.6.dp, color = SubtleBorder.copy(alpha = 0.6f))
 
             // Playback Speed & Pitch
@@ -1033,6 +1093,130 @@ private fun PlaybackAndDynamicsCard(
                     ),
                     modifier = Modifier.testTag("settings_pitch_slider")
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupAndRestoreCard(
+    onExportBackup: (Uri) -> Unit,
+    onImportBackup: (Uri) -> Unit
+) {
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) onExportBackup(uri)
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportBackup(uri)
+    }
+
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(0.75.dp, SubtleBorder.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_backup_restore_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(ElectricMint.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Backup,
+                        contentDescription = null,
+                        tint = ElectricMint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Backup & Restore",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = "Save or restore playlists, liked songs & M3U files",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { exportLauncher.launch("echoic-backup.json") },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricMint,
+                        contentColor = ThemeOnPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag("settings_export_backup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Export JSON",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        importLauncher.launch(
+                            arrayOf("application/json", "audio/x-mpegurl", "audio/mpegurl", "text/plain", "*/*")
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(0.75.dp, SubtleBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = CarbonElevated,
+                        contentColor = AlabasterWhite
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag("settings_import_backup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Restore / M3U",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
             }
         }
     }

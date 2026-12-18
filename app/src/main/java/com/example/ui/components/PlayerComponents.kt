@@ -345,6 +345,7 @@ fun PlatformBadgePill(
     val accentColor = remember(cleanLabel, themeMintColor) {
         when {
             cleanLabel.contains("AMAZON") -> Color(0xFF00A8E1)
+            cleanLabel.contains("APPLE") -> Color(0xFFFA243C)
             cleanLabel.contains("SPOTIFY") -> Color(0xFF1DB954)
             cleanLabel.contains("YOUTUBE") || cleanLabel.contains("YT") -> Color(0xFFFF3B5C)
             cleanLabel.contains("SAAVN") -> Color(0xFF2BC5B4)

@@ -166,7 +166,8 @@ data class EqualizerState(
     val loudnessNormalizationEnabled: Boolean = false,
     val loudnessTargetGainMb: Int = 350, // 0..800 mB boost with dynamics limiting
     val playbackSpeed: Float = 1.0f,
-    val playbackPitch: Float = 1.0f
+    val playbackPitch: Float = 1.0f,
+    val sponsorBlockEnabled: Boolean = true
 )
 
 fun defaultEqBands(): List<EqualizerBand> = listOf(

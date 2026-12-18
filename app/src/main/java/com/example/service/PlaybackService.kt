@@ -46,6 +46,8 @@ import com.example.data.local.MusicDatabase
 import com.example.data.local.PlaybackSessionStore
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.SongItem
+import com.example.data.remote.SponsorBlockClient
+import com.example.data.remote.SponsorSkipSegment
 import com.example.data.repository.MusicRepository
 import com.example.widget.MiniPlayerWidgetProvider
 import com.google.common.collect.ImmutableList
@@ -100,6 +102,11 @@ class PlaybackService : MediaSessionService() {
 
     private var crossfadeSeconds: Int = 0
     private var gaplessPlaybackEnabled: Boolean = true
+    private var sponsorBlockEnabled: Boolean = true
+    private var currentSponsorTrackId: String? = null
+    private var currentSponsorSegments: List<SponsorSkipSegment> = emptyList()
+    private val skippedSponsorSegmentIndices = mutableSetOf<Int>()
+    private var sponsorFetchJob: Job? = null
     private var isServiceShuffled: Boolean = false
     private var serviceRepeatMode: PlayerRepeatMode = PlayerRepeatMode.OFF
 
@@ -144,6 +151,7 @@ class PlaybackService : MediaSessionService() {
         savedBassBoostStrength = savedAudio.bassBoostStrength.toShort()
         crossfadeSeconds = savedAudio.crossfadeSeconds.coerceIn(0, 12)
         gaplessPlaybackEnabled = savedAudio.gaplessPlayback
+        sponsorBlockEnabled = savedAudio.sponsorBlockEnabled
         isLoudnessNormEnabled = savedAudio.loudnessNormalizationEnabled
         savedLoudnessGainMb = savedAudio.loudnessTargetGainMb.coerceIn(0, 800)
 
@@ -253,6 +261,7 @@ class PlaybackService : MediaSessionService() {
                             _serviceEvents.emit(ServicePlaybackEvent.TrackTransitioned(transitionedSong))
                         }
                     }
+                    loadSponsorBlockSegmentsForTrack(transitionedSong)
                     scheduleLookaheadPreResolve(transitionedSong)
                 }
             }
@@ -264,6 +273,7 @@ class PlaybackService : MediaSessionService() {
                     if (activeSong != null) {
                         MiniPlayerWidgetProvider.syncWidget(applicationContext, activeSong, player.isPlaying)
                         broadcastCurrentTrackToSmartwatches(activeSong, player.isPlaying)
+                        loadSponsorBlockSegmentsForTrack(activeSong)
                         scheduleLookaheadPreResolve(activeSong)
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
@@ -456,6 +466,22 @@ class PlaybackService : MediaSessionService() {
         player.playWhenReady = true
         player.prepare()
         player.play()
+        loadSponsorBlockSegmentsForTrack(song)
+    }
+
+    private fun loadSponsorBlockSegmentsForTrack(song: SongItem) {
+        if (currentSponsorTrackId == song.id) return
+        currentSponsorTrackId = song.id
+        currentSponsorSegments = emptyList()
+        skippedSponsorSegmentIndices.clear()
+        sponsorFetchJob?.cancel()
+        if (!sponsorBlockEnabled || !SponsorBlockClient.isYouTubeVideoId(song.id)) return
+        sponsorFetchJob = serviceScope.launch {
+            val segments = SponsorBlockClient.fetchSkipSegments(song.id)
+            if (currentSponsorTrackId == song.id) {
+                currentSponsorSegments = segments
+            }
+        }
     }
 
     private fun applyExoPlayerRepeatMode() {
@@ -583,6 +609,29 @@ class PlaybackService : MediaSessionService() {
                     val cfSec = crossfadeSeconds
                     val totalDur = player.duration
                     val currentPos = player.currentPosition.coerceAtLeast(0L)
+
+                    // SponsorBlock auto-skip for YouTube non-music intros, outros & off-topic segments
+                    if (sponsorBlockEnabled &&
+                        currentSponsorTrackId == activeSong.id &&
+                        currentSponsorSegments.isNotEmpty()
+                    ) {
+                        currentSponsorSegments.forEachIndexed { segIdx, seg ->
+                            if (segIdx !in skippedSponsorSegmentIndices &&
+                                currentPos in seg.startMs until (seg.endMs - 300L)
+                            ) {
+                                skippedSponsorSegmentIndices.add(segIdx)
+                                if (totalDur > 0L && seg.endMs >= totalDur - 1_500L && serviceRepeatMode != PlayerRepeatMode.ONE) {
+                                    handleBackgroundSkipNext(autoTriggered = true)
+                                } else {
+                                    player.seekTo(seg.endMs)
+                                }
+                                serviceScope.launch {
+                                    _serviceEvents.emit(ServicePlaybackEvent.SponsorSegmentSkipped(seg.displayLabel))
+                                }
+                                return@forEachIndexed
+                            }
+                        }
+                    }
                     if (cfSec > 0 &&
                         totalDur > 25_000L &&
                         serviceRepeatMode != PlayerRepeatMode.ONE &&
@@ -1641,6 +1690,7 @@ class PlaybackService : MediaSessionService() {
                 .add(SessionCommand(CMD_SET_CROSSFADE_SECONDS, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_GAPLESS_PLAYBACK, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_LOUDNESS_NORMALIZATION, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_SPONSORBLOCK_ENABLED, Bundle.EMPTY))
                 .build()
 
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
@@ -1800,6 +1850,17 @@ class PlaybackService : MediaSessionService() {
                     savedLoudnessGainMb = args.getInt(ARG_LOUDNESS_GAIN_MB, 350).coerceIn(0, 800)
                     attachLoudnessNormalization(player.audioSessionId)
                 }
+                CMD_SET_SPONSORBLOCK_ENABLED -> {
+                    sponsorBlockEnabled = args.getBoolean(ARG_SPONSORBLOCK_ENABLED, true)
+                    if (sponsorBlockEnabled) {
+                        currentSponsorTrackId = null
+                        activeServiceSong?.let { loadSponsorBlockSegmentsForTrack(it) }
+                    } else {
+                        sponsorFetchJob?.cancel()
+                        currentSponsorSegments = emptyList()
+                        skippedSponsorSegmentIndices.clear()
+                    }
+                }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -1833,6 +1894,7 @@ class PlaybackService : MediaSessionService() {
         lookaheadPreResolveJob?.cancel()
         backgroundAutoQueueJob?.cancel()
         transitionMonitorJob?.cancel()
+        sponsorFetchJob?.cancel()
         cancelActiveCrossfade()
         runCatching { crossfadePlayer?.release() }
         crossfadePlayer = null
@@ -1855,6 +1917,7 @@ class PlaybackService : MediaSessionService() {
         data class FavoriteToggled(val songId: String, val isFavorite: Boolean) : ServicePlaybackEvent
         data class ShuffleToggled(val isShuffled: Boolean) : ServicePlaybackEvent
         data class AutoQueueReplenished(val songs: List<SongItem>) : ServicePlaybackEvent
+        data class SponsorSegmentSkipped(val label: String) : ServicePlaybackEvent
         data object SleepTimerEndedTrack : ServicePlaybackEvent
     }
 
@@ -1875,6 +1938,7 @@ class PlaybackService : MediaSessionService() {
         const val CMD_SET_CROSSFADE_SECONDS = "com.example.echoic.CMD_SET_CROSSFADE_SECONDS"
         const val CMD_SET_GAPLESS_PLAYBACK = "com.example.echoic.CMD_SET_GAPLESS_PLAYBACK"
         const val CMD_SET_LOUDNESS_NORMALIZATION = "com.example.echoic.CMD_SET_LOUDNESS_NORMALIZATION"
+        const val CMD_SET_SPONSORBLOCK_ENABLED = "com.example.echoic.CMD_SET_SPONSORBLOCK_ENABLED"
 
         const val ARG_BAND_INDEX = "arg_band_index"
         const val ARG_BAND_LEVEL = "arg_band_level"
@@ -1889,6 +1953,7 @@ class PlaybackService : MediaSessionService() {
         const val ARG_GAPLESS_ENABLED = "arg_gapless_enabled"
         const val ARG_LOUDNESS_ENABLED = "arg_loudness_enabled"
         const val ARG_LOUDNESS_GAIN_MB = "arg_loudness_gain_mb"
+        const val ARG_SPONSORBLOCK_ENABLED = "arg_sponsorblock_enabled"
 
         private const val EXTRA_SONG_ID = "extra_song_id"
         private const val EXTRA_SONG_TITLE = "extra_song_title"

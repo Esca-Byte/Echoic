@@ -186,6 +186,7 @@ class PolishedScreensUiTest {
     @Test
     fun settingsTab_exposesLoudnessNormUpdateBannerAndRepoLinksWithoutStorageCard() {
         var loudnessEnabled by mutableStateOf(false)
+        var sponsorBlockEnabled by mutableStateOf(true)
         var updateChecked = false
         var drivingLaunched = false
 
@@ -195,6 +196,7 @@ class PolishedScreensUiTest {
                     equalizerState = EqualizerState(
                         isEnabled = true,
                         loudnessNormalizationEnabled = loudnessEnabled,
+                        sponsorBlockEnabled = sponsorBlockEnabled,
                         crossfadeSeconds = 4
                     ),
                     appUpdateInfo = AppUpdateInfo(
@@ -213,6 +215,7 @@ class PolishedScreensUiTest {
                     onSetSpeed = {},
                     onSetPitch = {},
                     onSetLoudnessNormalizationEnabled = { loudnessEnabled = it },
+                    onSetSponsorBlockEnabled = { sponsorBlockEnabled = it },
                     onCheckForUpdates = { updateChecked = true },
                     onOpenDrivingMode = { drivingLaunched = true }
                 )
@@ -235,11 +238,23 @@ class PolishedScreensUiTest {
         composeRule.onNodeWithTag("settings_loudness_norm_switch").performClick()
         assertTrue(loudnessEnabled)
 
+        // SponsorBlock toggle works
+        composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("settings_sponsorblock_switch"))
+        composeRule.onNodeWithTag("settings_sponsorblock_switch").performClick()
+        assertTrue(!sponsorBlockEnabled)
+
         // Driving mode launcher works
         composeRule.onNodeWithTag("settings_eq_lazy_column")
             .performScrollToNode(hasTestTag("settings_driving_mode_card"))
         composeRule.onNodeWithTag("settings_driving_mode_card").performClick()
         assertTrue(drivingLaunched)
+
+        // Backup & Restore card renders
+        composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("settings_backup_restore_card"))
+        composeRule.onNodeWithTag("settings_export_backup_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_import_backup_button").assertIsDisplayed()
     }
 
     @Test

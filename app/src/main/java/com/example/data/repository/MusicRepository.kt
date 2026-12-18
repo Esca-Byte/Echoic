@@ -31,6 +31,7 @@ import com.example.data.model.SongItem
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.TimeOfDayShelfData
 import com.example.data.remote.AmazonMusicPlaylistExtractor
+import com.example.data.remote.AppleMusicExtractor
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.net.URLDecoder
@@ -910,6 +911,14 @@ class MusicRepository(
                     }
                     fetchAmazonMusicPlaylist(targetUrl, fallbackTitleHint = playlist.searchFallbackQuery.ifBlank { playlist.title })
                         .copy(id = playlist.id)
+                }
+                (playlist.id.startsWith("imported_apple_") || playlist.sourcePlatform.equals("Apple Music", ignoreCase = true)) &&
+                    playlist.remotePlaylistId.isNotBlank() -> {
+                    val refreshedApple = AppleMusicExtractor.fetchPlaylistOrAlbum(
+                        url = playlist.remotePlaylistId,
+                        fallbackTitleHint = playlist.searchFallbackQuery.ifBlank { playlist.title }
+                    ) ?: throw IllegalStateException("Could not sync Apple Music playlist")
+                    refreshedApple.copy(id = playlist.id)
                 }
                 (playlist.id.startsWith("imported_spotify_") || playlist.sourcePlatform.equals("Spotify", ignoreCase = true)) &&
                     playlist.remotePlaylistId.isNotBlank() -> {
@@ -2442,6 +2451,7 @@ class MusicRepository(
         val lower = extracted.lowercase()
         val platform = when {
             AmazonMusicPlaylistExtractor.isAmazonMusicUrl(lower) -> "Amazon Music"
+            AppleMusicExtractor.isAppleMusicUrl(lower) -> "Apple Music"
             lower.contains("spotify.com") || lower.contains("spotify.link") || lower.contains("spoti.fi") -> "Spotify"
             lower.contains("music.youtube.com") || lower.contains("youtube.com") || lower.contains("youtu.be") -> "YouTube Music"
             lower.contains("deezer.com") || lower.contains("deezer.page.link") || lower.contains("dzr.page.link") -> "Deezer"
@@ -2450,6 +2460,7 @@ class MusicRepository(
         }
 
         val isPlaylist = lower.contains("/playlist") ||
+            AppleMusicExtractor.isAppleMusicPlaylistOrAlbumUrl(extracted) ||
             lower.contains("/user-playlists") ||
             lower.contains("/my/playlists") ||
             lower.contains("list=") ||
@@ -2467,6 +2478,7 @@ class MusicRepository(
 
         val isExplicitTrack = (lower.contains("/track") && !lower.contains("playlist")) ||
             (lower.contains("/song") && !lower.contains("playlist")) ||
+            AppleMusicExtractor.isAppleMusicTrackUrl(extracted) ||
             ((lower.contains("watch?v=") || lower.contains("youtu.be/")) && !lower.contains("list="))
 
         return PendingSharedMedia(
@@ -2510,6 +2522,22 @@ class MusicRepository(
                         albumName = "Shared Track",
                         moodCategory = "Trending"
                     ).also { songMetadataCache[it.id] = it }
+                }
+
+                AppleMusicExtractor.isAppleMusicUrl(lower) -> {
+                    val extractedApple = AppleMusicExtractor.fetchTrackFromUrl(resolvedUrl)
+                        ?: throw IllegalArgumentException("Could not read Apple Music track details")
+                    val query = "${extractedApple.title} ${extractedApple.artist}".trim()
+                    val matched = searchJioSaavnCatalog(query, limit = 8).firstOrNull()
+                        ?: searchInnerTubeWebRemix(query).firstOrNull()
+                    val finalSong = if (matched != null) {
+                        matched.copy(
+                            artworkUrl = matched.artworkUrl.ifBlank { extractedApple.artworkUrl }
+                        )
+                    } else {
+                        extractedApple
+                    }
+                    finalSong.also { songMetadataCache[it.id] = it }
                 }
 
                 lower.contains("spotify.com") -> {
@@ -3338,6 +3366,13 @@ class MusicRepository(
                     fetchAmazonMusicPlaylist(resolvedUrl, fallbackTitleHint = shareTitleHint)
                 }
 
+                // 1.5 Apple Music Playlist or Album Link (music.apple.com)
+                AppleMusicExtractor.isAppleMusicUrl(lowerUrl) -> {
+                    val appleTitleHint = AppleMusicExtractor.extractSlugTitle(resolvedUrl)
+                    AppleMusicExtractor.fetchPlaylistOrAlbum(resolvedUrl, fallbackTitleHint = appleTitleHint)
+                        ?: throw IllegalArgumentException("Could not read tracks from this Apple Music link. Make sure the playlist is public.")
+                }
+
                 // 2. Spotify Playlist Link (https://open.spotify.com/playlist/{id})
                 lowerUrl.contains("spotify.com") -> {
                     val playlistId = Regex("playlist/([a-zA-Z0-9]+)").find(resolvedUrl)?.groupValues?.getOrNull(1)
@@ -3451,6 +3486,51 @@ class MusicRepository(
 
             importedPlaylist
         }
+    }
+
+    suspend fun restoreFavoritesAndPlaylistsFromBackup(
+        favorites: List<SongItem>,
+        playlists: List<PlaylistItem>
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val dao = musicDao ?: return@withContext Pair(0, 0)
+        var restoredFavCount = 0
+        favorites.forEach { song ->
+            if (song.id.isNotBlank() && song.title.isNotBlank()) {
+                songMetadataCache[song.id] = song.copy(isFavorite = true)
+                dao.insertFavorite(FavoriteSongEntity.fromSongItem(song.copy(isFavorite = true)))
+                restoredFavCount++
+            }
+        }
+        var restoredPlaylistCount = 0
+        playlists.forEach { playlist ->
+            if (playlist.id.isNotBlank() && playlist.title.isNotBlank()) {
+                if (playlist.preloadedTracks.isNotEmpty()) {
+                    invalidatePlaylistCaches(playlist.id)
+                    playlistTracksCache[playlist.id] = playlist.preloadedTracks
+                    playlistFullSnapshotCache[playlist.id] = playlist.preloadedTracks
+                    playlist.preloadedTracks.forEach { songMetadataCache[it.id] = it }
+                }
+                val serializedTracks = runCatching {
+                    jsonParser.encodeToString(ListSerializer(SongItem.serializer()), playlist.preloadedTracks)
+                }.getOrDefault("[]")
+                dao.insertImportedPlaylist(
+                    ImportedPlaylistEntity(
+                        id = playlist.id,
+                        title = playlist.title,
+                        subtitle = playlist.subtitle,
+                        artworkUrl = playlist.artworkUrl,
+                        category = playlist.category.ifBlank { "Imported" },
+                        sourcePlatform = playlist.sourcePlatform.ifBlank { "Custom" },
+                        remotePlaylistId = playlist.remotePlaylistId,
+                        searchFallbackQuery = playlist.searchFallbackQuery,
+                        trackCount = playlist.preloadedTracks.size.coerceAtLeast(playlist.trackCount),
+                        tracksJson = serializedTracks
+                    )
+                )
+                restoredPlaylistCount++
+            }
+        }
+        Pair(restoredFavCount, restoredPlaylistCount)
     }
 
     suspend fun toggleFavorite(song: SongItem): Boolean = withContext(Dispatchers.IO) {

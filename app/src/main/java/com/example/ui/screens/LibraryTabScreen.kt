@@ -1397,7 +1397,7 @@ private fun ImportPlaylistBottomSheet(
     onDismiss: () -> Unit
 ) {
     val supportedPlatforms = remember {
-        listOf("Spotify", "YouTube Music", "Amazon Music", "JioSaavn", "Deezer")
+        listOf("Apple Music", "Spotify", "YouTube Music", "Amazon Music", "JioSaavn", "Deezer")
     }
 
     ModalBottomSheet(
@@ -1570,17 +1570,19 @@ private fun PinnedLikedSongsHeroTile(
                 )
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(46.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         Brush.linearGradient(
                             colors = listOf(SunsetCoral, NeonViolet)
                         )
-                    ),
+                    )
+                    .clickable(enabled = trackCount > 0, onClick = onPlayLiked)
+                    .testTag("library_pinned_liked_play_button"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1597,29 +1599,17 @@ private fun PinnedLikedSongsHeroTile(
             ) {
                 Text(
                     text = "Liked Songs",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = AlabasterWhite,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "$trackCount $trackUnit",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    style = MaterialTheme.typography.labelSmall,
                     color = SunsetCoral,
-                    maxLines = 1
-                )
-            }
-
-            if (trackCount > 0) {
-                SoftTonalCircleIconButton(
-                    icon = Icons.Filled.PlayArrow,
-                    contentDescription = "Play Liked Songs",
-                    onClick = onPlayLiked,
-                    size = 30.dp,
-                    iconSize = 16.dp,
-                    inactiveTint = ThemeOnPrimary,
-                    containerColor = ElectricMint,
-                    modifier = Modifier.testTag("library_pinned_liked_play_button")
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1653,20 +1643,22 @@ private fun PinnedPlaylistShowcaseTile(
                 .fillMaxSize()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(46.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(CarbonElevated),
+                    .background(CarbonElevated)
+                    .clickable(onClick = onPlay)
+                    .testTag("library_pinned_tile_play_${playlist.id}"),
                 contentAlignment = Alignment.Center
             ) {
                 if (coverUrl.isNotBlank()) {
                     OptimizedArtworkImage(
                         artworkUrl = coverUrl,
                         contentDescription = playlist.title,
-                        targetSizeDp = 48.dp,
+                        targetSizeDp = 46.dp,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -1675,6 +1667,22 @@ private fun PinnedPlaylistShowcaseTile(
                         contentDescription = null,
                         tint = ElectricMint,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(ElectricMint),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Play ${playlist.title}",
+                        tint = ThemeOnPrimary,
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
@@ -1692,22 +1700,12 @@ private fun PinnedPlaylistShowcaseTile(
                 )
                 Text(
                     text = "${playlist.trackCount} songs",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    style = MaterialTheme.typography.labelSmall,
                     color = if (isExplicitlyPinned) ElectricMint else MutedSlate,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            SoftTonalCircleIconButton(
-                icon = Icons.Filled.PlayArrow,
-                contentDescription = "Play ${playlist.title}",
-                onClick = onPlay,
-                size = 30.dp,
-                iconSize = 16.dp,
-                inactiveTint = ThemeOnPrimary,
-                containerColor = ElectricMint
-            )
         }
     }
 }
