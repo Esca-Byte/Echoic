@@ -29,6 +29,47 @@
 
 **Echoic** is an open-source, native Android music player built with Jetpack Compose, Material 3, and Media3 ExoPlayer. Enjoy full-length music streaming with zero ads, synced karaoke lyrics, a 5-band equalizer, loudness normalization, offline downloads, and quick playlist imports.
 
+## Screenshots
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/screenshots/homepage.jpeg" alt="Echoic Home Screen" width="210" /><br />
+        <sub><b>Home</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/playerpage.jpeg" alt="Echoic Now Playing Screen" width="210" /><br />
+        <sub><b>Now Playing</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/lyricspage.jpeg" alt="Echoic Live Synced Lyrics" width="210" /><br />
+        <sub><b>Synced Lyrics &amp; Karaoke</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/queuepage.jpeg" alt="Echoic Up Next Queue" width="210" /><br />
+        <sub><b>Up Next Queue</b></sub>
+      </td>
+    </tr>
+  </table>
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/screenshots/searchpage.jpeg" alt="Echoic Search and Artist Results" width="210" /><br />
+        <sub><b>Search &amp; Voice</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/librarypage.jpeg" alt="Echoic Library and Replay" width="210" /><br />
+        <sub><b>Library &amp; Replay</b></sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/settingpage.jpeg" alt="Echoic Settings, Updates and Themes" width="210" /><br />
+        <sub><b>Settings &amp; Themes</b></sub>
+      </td>
+    </tr>
+  </table>
+</div>
+
 ## Features
 
 ### Playback & Audio
