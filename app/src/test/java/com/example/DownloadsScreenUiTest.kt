@@ -129,4 +129,109 @@ class DownloadsScreenUiTest {
         composeRule.onNodeWithTag("confirm_clear_downloads_button").performClick()
         assertTrue(clearedAll)
     }
+
+    @Test
+    fun onDeviceTab_showsPermissionCardWhenDeniedAndListsLocalTracksWhenGranted() {
+        val localTracks = listOf(
+            SongItem(
+                id = "local_audio_101",
+                title = "Studio Master",
+                artist = "Local Artist",
+                durationMs = 240_000L,
+                artworkUrl = "",
+                streamUrl = "content://media/external/audio/media/101",
+                localFilePath = "content://media/external/audio/media/101",
+                albumName = "FLAC",
+                moodCategory = "Local Device",
+                isDownloaded = true
+            )
+        )
+        var playedLocalId = ""
+        var permissionGranted = false
+
+        composeRule.setContent {
+            SomifyTheme {
+                DownloadsTabScreenContent(
+                    offlineSongs = emptyList(),
+                    downloadingSongIds = emptySet(),
+                    batchDownloadProgress = null,
+                    currentTrackId = null,
+                    isPlaying = false,
+                    isResolvingStream = false,
+                    innerPadding = PaddingValues(0.dp),
+                    onPlaySong = { song, _ -> playedLocalId = song.id },
+                    onToggleFavorite = {},
+                    onAddToQueue = {},
+                    onToggleDownload = {},
+                    onCancelBatchDownload = {},
+                    onClearAllDownloads = {},
+                    onAddToPlaylist = {},
+                    onOpenArtist = {},
+                    onDiscoverMusicClick = {},
+                    localDeviceSongs = if (permissionGranted) localTracks else emptyList(),
+                    hasLocalAudioPermission = permissionGranted,
+                    isScanningLocalAudio = false,
+                    onRequestScanLocalAudio = {}
+                )
+            }
+        }
+
+        // Switch to On Device tab -> permission card appears when permission is missing
+        composeRule.onNodeWithTag("downloads_tab_on_device").performClick()
+        composeRule.onNodeWithTag("local_audio_permission_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Allow Audio Access").assertIsDisplayed()
+        assertEquals("", playedLocalId)
+    }
+
+    @Test
+    fun onDeviceTab_playsLocalDeviceTrackWhenPermissionGranted() {
+        val localTracks = listOf(
+            SongItem(
+                id = "local_audio_202",
+                title = "Midnight Acoustic",
+                artist = "Home Recording",
+                durationMs = 195_000L,
+                artworkUrl = "",
+                streamUrl = "content://media/external/audio/media/202",
+                localFilePath = "content://media/external/audio/media/202",
+                albumName = "FLAC",
+                moodCategory = "Local Device",
+                isDownloaded = true
+            )
+        )
+        var playedLocalId = ""
+
+        composeRule.setContent {
+            SomifyTheme {
+                DownloadsTabScreenContent(
+                    offlineSongs = emptyList(),
+                    downloadingSongIds = emptySet(),
+                    batchDownloadProgress = null,
+                    currentTrackId = null,
+                    isPlaying = false,
+                    isResolvingStream = false,
+                    innerPadding = PaddingValues(0.dp),
+                    onPlaySong = { song, _ -> playedLocalId = song.id },
+                    onToggleFavorite = {},
+                    onAddToQueue = {},
+                    onToggleDownload = {},
+                    onCancelBatchDownload = {},
+                    onClearAllDownloads = {},
+                    onAddToPlaylist = {},
+                    onOpenArtist = {},
+                    onDiscoverMusicClick = {},
+                    localDeviceSongs = localTracks,
+                    hasLocalAudioPermission = true,
+                    isScanningLocalAudio = false,
+                    onRequestScanLocalAudio = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("downloads_tab_on_device").performClick()
+        composeRule.onNodeWithText("Device Audio").assertIsDisplayed()
+        composeRule.onNodeWithText("Midnight Acoustic").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_play_all_button").performClick()
+        assertEquals("local_audio_202", playedLocalId)
+    }
 }

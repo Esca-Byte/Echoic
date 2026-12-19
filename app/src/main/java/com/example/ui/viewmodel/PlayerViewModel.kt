@@ -16,6 +16,7 @@ import androidx.media3.session.SessionToken
 import android.content.Context
 import com.example.data.local.EchoicLibraryBackup
 import com.example.data.local.LibraryBackupManager
+import com.example.data.local.LocalAudioScanner
 import com.example.data.local.MusicDatabase
 import com.example.data.local.PersistedAudioSettings
 import com.example.data.local.PlaybackSessionStore
@@ -26,6 +27,7 @@ import com.example.data.model.AppUpdateInfo
 import com.example.data.model.ArtistProfileData
 import com.example.data.model.AudioQualitySettings
 import com.example.data.model.BatchDownloadProgress
+import com.example.data.model.BluetoothBehaviorSettings
 import com.example.data.model.BottomNavTab
 import com.example.data.model.EqualizerState
 import com.example.data.model.HomeDiscoveryData
@@ -39,6 +41,7 @@ import com.example.data.model.PendingSharedMedia
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.PlaylistItem
 import com.example.data.model.RelatedArtistItem
+import com.example.data.model.ScrobbleSettings
 import com.example.data.model.SearchArtistItem
 import com.example.data.model.SearchFilterType
 import com.example.data.model.SharedLinkKind
@@ -50,6 +53,7 @@ import com.example.data.model.StudioThemePreset
 import com.example.data.model.TimeOfDayShelfData
 import com.example.data.model.defaultEqBands
 import com.example.data.remote.GitHubUpdateChecker
+import com.example.data.remote.ScrobbleManager
 import com.example.data.repository.MusicRepository
 import com.example.service.PlaybackService
 import com.example.widget.MiniPlayerWidgetProvider
@@ -320,6 +324,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     )
     val appUpdateInfo: StateFlow<AppUpdateInfo> = _appUpdateInfo.asStateFlow()
 
+    private val _bluetoothSettings = MutableStateFlow(
+        PlaybackSessionStore.loadBluetoothBehaviorSettings(application)
+    )
+    val bluetoothSettings: StateFlow<BluetoothBehaviorSettings> = _bluetoothSettings.asStateFlow()
+
+    private val _scrobbleSettings = MutableStateFlow(
+        ScrobbleManager.loadSettings(application)
+    )
+    val scrobbleSettings: StateFlow<ScrobbleSettings> = _scrobbleSettings.asStateFlow()
+
+    private val _pendingScrobbleCount = MutableStateFlow(
+        ScrobbleManager.getPendingScrobbleCount(application)
+    )
+    val pendingScrobbleCount: StateFlow<Int> = _pendingScrobbleCount.asStateFlow()
+
     private val _statusBannerMessage = MutableStateFlow<String?>(null)
     val statusBannerMessage: StateFlow<String?> = _statusBannerMessage.asStateFlow()
 
@@ -349,6 +368,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _batchDownloadProgress = MutableStateFlow<BatchDownloadProgress?>(null)
     val batchDownloadProgress: StateFlow<BatchDownloadProgress?> = _batchDownloadProgress.asStateFlow()
+
+    private val _hasLocalAudioPermission = MutableStateFlow(
+        LocalAudioScanner.hasAudioPermission(application)
+    )
+    val hasLocalAudioPermission: StateFlow<Boolean> = _hasLocalAudioPermission.asStateFlow()
+
+    private val _isScanningLocalAudio = MutableStateFlow(false)
+    val isScanningLocalAudio: StateFlow<Boolean> = _isScanningLocalAudio.asStateFlow()
+
+    private val _rawLocalDeviceSongs = MutableStateFlow<List<SongItem>>(emptyList())
+    val localDeviceSongs: StateFlow<List<SongItem>> =
+        combine(
+            _rawLocalDeviceSongs,
+            repository.favoriteSongsFlow ?: MutableStateFlow(emptyList())
+        ) { localSongs, favs ->
+            val favIds = favs.map { it.id }.toSet()
+            localSongs.map { song ->
+                val isFav = song.id in favIds
+                if (song.isFavorite == isFav) song else song.copy(isFavorite = isFav)
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val recentSearches: StateFlow<List<String>> =
         (repository.recentSearchesFlow ?: MutableStateFlow(emptyList()))
@@ -438,6 +478,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         observeLibraryForSmartPlaylists()
         startSmooth100msTicker()
         refreshStorageBreakdown()
+        refreshLocalAudioPermissionAndScan(silentIfNoPermission = true)
         checkForAppUpdates(userInitiated = false)
         if (!_hasCompletedOnboarding.value) {
             hydrateOnboardingArtistPortraits()
@@ -608,6 +649,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     is PlaybackService.ServicePlaybackEvent.SponsorSegmentSkipped -> {
                         showStatusMessage("Skipped ${event.label}")
+                    }
+                    is PlaybackService.ServicePlaybackEvent.BluetoothAudioConnected -> {
+                        _isDrivingModeActive.value = true
+                        _isPlayerExpanded.value = false
+                        showStatusMessage("Connected to ${event.deviceName} · Driving Mode")
                     }
                     PlaybackService.ServicePlaybackEvent.SleepTimerEndedTrack -> {
                         _isPlaying.value = false
@@ -1858,6 +1904,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
      * downloaded, or downloads to local storage atomically via a `.tmp` file.
      */
     fun toggleOfflineDownload(song: SongItem) {
+        if (LocalAudioScanner.isLocalAudioSongId(song.id)) {
+            showStatusMessage("\"${song.title}\" is already stored on your device")
+            return
+        }
         if (_downloadingSongIds.value.contains(song.id)) {
             cancelOfflineDownload(song.id, song.title)
             return
@@ -2591,6 +2641,33 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun refreshLocalAudioPermissionAndScan(silentIfNoPermission: Boolean = false) {
+        val app = getApplication<Application>()
+        val granted = LocalAudioScanner.hasAudioPermission(app)
+        _hasLocalAudioPermission.value = granted
+        if (!granted) {
+            _rawLocalDeviceSongs.value = emptyList()
+            if (!silentIfNoPermission) {
+                showStatusMessage("Audio permission is needed to scan local tracks")
+            }
+            return
+        }
+        if (_isScanningLocalAudio.value) return
+        viewModelScope.launch {
+            _isScanningLocalAudio.value = true
+            try {
+                val scanned = LocalAudioScanner.scanDeviceAudio(app)
+                _rawLocalDeviceSongs.value = scanned
+                if (!silentIfNoPermission) {
+                    val countLabel = if (scanned.size == 1) "1 local track" else "${scanned.size} local tracks"
+                    showStatusMessage("Found $countLabel on device")
+                }
+            } finally {
+                _isScanningLocalAudio.value = false
+            }
+        }
+    }
+
     fun playSong(
         song: SongItem,
         customQueue: List<SongItem> = emptyList(),
@@ -2671,7 +2748,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val initialSong = if (!fastResolvedUrl.isNullOrBlank()) {
             song.copy(
                 streamUrl = fastResolvedUrl,
-                isDownloaded = fastResolvedUrl.startsWith("file://") || song.isDownloaded
+                isDownloaded = fastResolvedUrl.startsWith("file://") ||
+                    fastResolvedUrl.startsWith("content://") ||
+                    song.isDownloaded
             )
         } else {
             song
@@ -3333,6 +3412,58 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
         persistAudioConsoleSettings()
         showStatusMessage(if (enabled) "SponsorBlock auto-skip on" else "SponsorBlock auto-skip off")
+    }
+
+    fun setAutoResumeOnBluetooth(enabled: Boolean) {
+        val updated = _bluetoothSettings.value.copy(autoResumeOnConnect = enabled)
+        _bluetoothSettings.value = updated
+        PlaybackSessionStore.saveBluetoothBehaviorSettings(getApplication(), updated)
+    }
+
+    fun setAutoDrivingModeOnBluetooth(enabled: Boolean) {
+        val updated = _bluetoothSettings.value.copy(autoDrivingModeOnConnect = enabled)
+        _bluetoothSettings.value = updated
+        PlaybackSessionStore.saveBluetoothBehaviorSettings(getApplication(), updated)
+    }
+
+    fun saveScrobbleSettings(updated: ScrobbleSettings) {
+        val app = getApplication<Application>()
+        _scrobbleSettings.value = updated
+        ScrobbleManager.saveSettings(app, updated)
+        showStatusMessage(
+            if (updated.hasAnyActiveService) "Scrobbling settings saved" else "Scrobbling disabled"
+        )
+        if (updated.hasAnyActiveService) {
+            flushPendingScrobbles()
+        }
+    }
+
+    fun signInLastFm(
+        username: String,
+        password: String,
+        apiKey: String,
+        apiSecret: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = ScrobbleManager.authenticateLastFmMobileSession(username, password, apiKey, apiSecret)
+            res.onSuccess { sessionKey ->
+                onResult(true, sessionKey)
+            }.onFailure { err ->
+                onResult(false, err.message ?: "Last.fm sign-in failed")
+            }
+        }
+    }
+
+    fun flushPendingScrobbles() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val sent = ScrobbleManager.flushPendingScrobbles(app)
+            _pendingScrobbleCount.value = ScrobbleManager.getPendingScrobbleCount(app)
+            if (sent > 0) {
+                showStatusMessage("Synced $sent queued scrobble${if (sent == 1) "" else "s"}")
+            }
+        }
     }
 
     fun exportLibraryBackupToUri(uri: Uri) {

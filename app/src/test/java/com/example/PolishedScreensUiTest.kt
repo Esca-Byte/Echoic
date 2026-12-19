@@ -244,11 +244,18 @@ class PolishedScreensUiTest {
         composeRule.onNodeWithTag("settings_sponsorblock_switch").performClick()
         assertTrue(!sponsorBlockEnabled)
 
-        // Driving mode launcher works
+        // Driving mode launcher & Bluetooth automation work
         composeRule.onNodeWithTag("settings_eq_lazy_column")
             .performScrollToNode(hasTestTag("settings_driving_mode_card"))
-        composeRule.onNodeWithTag("settings_driving_mode_card").performClick()
+        composeRule.onNodeWithTag("settings_launch_driving_mode_button").performClick()
         assertTrue(drivingLaunched)
+        composeRule.onNodeWithTag("settings_bt_auto_resume_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_bt_auto_drive_switch").assertIsDisplayed()
+
+        // Scrobbling card renders
+        composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("settings_scrobbling_card"))
+        composeRule.onNodeWithTag("settings_configure_scrobble_button").assertIsDisplayed()
 
         // Backup & Restore card renders
         composeRule.onNodeWithTag("settings_eq_lazy_column")

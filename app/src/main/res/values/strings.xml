@@ -18,4 +18,5 @@
     <string name="share_replay_cta">Echoic Replay</string>
     <string name="playback_channel_name">Now Playing Controls</string>
     <string name="playback_channel_description">Lockscreen and smartwatch playback controls for Echoic</string>
+    <string name="qs_tile_label">Echoic</string>
 </resources>

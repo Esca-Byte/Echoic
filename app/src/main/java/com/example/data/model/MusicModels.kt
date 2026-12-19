@@ -1,6 +1,7 @@
 package com.example.data.model
 
 import androidx.compose.runtime.Immutable
+import com.example.BuildConfig
 import kotlinx.serialization.Serializable
 
 @Immutable
@@ -122,7 +123,8 @@ enum class SearchFilterType(val label: String) {
     SPOTIFY("Spotify"),
     YOUTUBE_MUSIC("YouTube Music"),
     JIOSAAVN("JioSaavn"),
-    DEEZER("Deezer")
+    DEEZER("Deezer"),
+    SOUNDCLOUD("SoundCloud")
 }
 
 enum class LibraryFilterCategory(val label: String) {
@@ -367,14 +369,44 @@ data class StorageBreakdownData(
 
 @Immutable
 data class AppUpdateInfo(
-    val currentVersionName: String = "1.0",
+    val currentVersionName: String = BuildConfig.VERSION_NAME,
     val latestVersionTag: String = "",
     val releaseTitle: String = "",
     val releaseNotes: String = "",
     val releaseUrl: String = "https://github.com/Esca-Byte/Echoic/releases",
+    val apkDownloadUrl: String = "",
+    val apkSizeBytes: Long = 0L,
     val isUpdateAvailable: Boolean = false,
     val isChecking: Boolean = false,
     val hasChecked: Boolean = false,
     val errorMessage: String? = null
 )
+
+@Immutable
+@Serializable
+data class BluetoothBehaviorSettings(
+    val autoResumeOnConnect: Boolean = false,
+    val autoDrivingModeOnConnect: Boolean = false
+)
+
+@Immutable
+@Serializable
+data class ScrobbleSettings(
+    val listenBrainzEnabled: Boolean = false,
+    val listenBrainzToken: String = "",
+    val lastFmEnabled: Boolean = false,
+    val lastFmApiKey: String = "",
+    val lastFmApiSecret: String = "",
+    val lastFmSessionKey: String = "",
+    val lastFmUsername: String = ""
+) {
+    val isLastFmConfigured: Boolean
+        get() = lastFmEnabled &&
+            lastFmApiKey.isNotBlank() &&
+            lastFmApiSecret.isNotBlank() &&
+            lastFmSessionKey.isNotBlank()
+
+    val hasAnyActiveService: Boolean
+        get() = (listenBrainzEnabled && listenBrainzToken.isNotBlank()) || isLastFmConfigured
+}
 

@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import com.example.BuildConfig
 import com.example.data.model.PlaylistItem
 import com.example.data.model.RelatedArtistItem
 import com.example.data.model.SongItem
@@ -11,7 +12,7 @@ import kotlinx.serialization.json.Json
 data class EchoicLibraryBackup(
     val schemaVersion: Int = 1,
     val exportedAtMs: Long = System.currentTimeMillis(),
-    val appVersion: String = "1.2.0",
+    val appVersion: String = BuildConfig.VERSION_NAME,
     val favoriteSongs: List<SongItem> = emptyList(),
     val playlists: List<PlaylistItem> = emptyList(),
     val followedArtists: List<RelatedArtistItem> = emptyList(),

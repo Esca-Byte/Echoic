@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -38,6 +40,9 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -72,6 +77,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.LocalAudioScanner
 import com.example.data.model.BatchDownloadProgress
 import com.example.data.model.SongItem
 import com.example.data.model.TrackSortOrder
@@ -98,6 +104,11 @@ private val OfflineSortOrders = listOf(
     TrackSortOrder.TITLE_ASC,
     TrackSortOrder.ARTIST_ASC
 )
+
+private enum class DownloadsSourceTab(val label: String) {
+    OFFLINE("Offline"),
+    ON_DEVICE("On Device")
+}
 
 internal fun formatDownloadsDuration(songs: List<SongItem>): String {
     if (songs.isEmpty()) return "0m"
@@ -168,25 +179,38 @@ internal fun DownloadsTabScreenContent(
     onAddToPlaylist: (SongItem) -> Unit,
     onOpenArtist: (String) -> Unit,
     onDiscoverMusicClick: () -> Unit,
-    onClearFocus: () -> Unit = {}
+    onClearFocus: () -> Unit = {},
+    localDeviceSongs: List<SongItem> = emptyList(),
+    hasLocalAudioPermission: Boolean = false,
+    isScanningLocalAudio: Boolean = false,
+    onRequestScanLocalAudio: () -> Unit = {}
 ) {
     val reduceMotion = LocalMotionConfig.current.reduceMotion
+    var selectedTab by remember { mutableStateOf(DownloadsSourceTab.OFFLINE) }
     var showClearAllDialog by remember { mutableStateOf(false) }
     var filterQuery by remember { mutableStateOf("") }
     var sortOrder by remember { mutableStateOf(TrackSortOrder.DEFAULT) }
 
-    LaunchedEffect(offlineSongs.isEmpty()) {
-        if (offlineSongs.isEmpty() && filterQuery.isNotEmpty()) {
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        onRequestScanLocalAudio()
+    }
+
+    val activeSourceSongs = if (selectedTab == DownloadsSourceTab.OFFLINE) offlineSongs else localDeviceSongs
+
+    LaunchedEffect(activeSourceSongs.isEmpty(), selectedTab) {
+        if (activeSourceSongs.isEmpty() && filterQuery.isNotEmpty()) {
             filterQuery = ""
         }
     }
 
-    val totalDurationText = remember(offlineSongs) { formatDownloadsDuration(offlineSongs) }
+    val totalDurationText = remember(activeSourceSongs) { formatDownloadsDuration(activeSourceSongs) }
     val actualStorageBytes by produceState<Long?>(initialValue = null, offlineSongs) {
         value = withContext(Dispatchers.IO) {
             offlineSongs.sumOf { song ->
                 val path = song.localFilePath
-                if (path.isNotBlank()) {
+                if (path.isNotBlank() && !path.startsWith("content://")) {
                     File(path).takeIf { it.exists() }?.length() ?: 0L
                 } else {
                     0L
@@ -198,11 +222,11 @@ internal fun DownloadsTabScreenContent(
         formatDownloadsStorage(actualStorageBytes, offlineSongs.size)
     }
 
-    val displayedSongs = remember(offlineSongs, filterQuery, sortOrder) {
-        filterOfflineDownloads(offlineSongs, filterQuery, sortOrder)
+    val displayedSongs = remember(activeSourceSongs, filterQuery, sortOrder) {
+        filterOfflineDownloads(activeSourceSongs, filterQuery, sortOrder)
     }
 
-    val showFilterInput = offlineSongs.size >= 4 || filterQuery.isNotBlank()
+    val showFilterInput = activeSourceSongs.size >= 4 || filterQuery.isNotBlank()
     val activeBatch = batchDownloadProgress?.takeIf { it.isActive }
     val inFlightSingleCount = downloadingSongIds.size
 
@@ -223,13 +247,30 @@ internal fun DownloadsTabScreenContent(
         ) {
             item(key = "offline_downloads_hero_card", contentType = "offline_hero_card") {
                 DownloadsHeaderSection(
-                    trackCount = offlineSongs.size,
+                    selectedTab = selectedTab,
+                    offlineCount = offlineSongs.size,
+                    localCount = localDeviceSongs.size,
+                    hasLocalAudioPermission = hasLocalAudioPermission,
+                    isScanningLocalAudio = isScanningLocalAudio,
+                    trackCount = activeSourceSongs.size,
                     totalDurationText = totalDurationText,
                     totalStorageText = totalStorageText,
                     canPlay = displayedSongs.isNotEmpty(),
+                    onSelectTab = { newTab ->
+                        onClearFocus()
+                        selectedTab = newTab
+                        filterQuery = ""
+                        if (newTab == DownloadsSourceTab.ON_DEVICE && hasLocalAudioPermission && localDeviceSongs.isEmpty()) {
+                            onRequestScanLocalAudio()
+                        }
+                    },
                     onClearAllClick = {
                         onClearFocus()
                         showClearAllDialog = true
+                    },
+                    onRefreshLocalClick = {
+                        onClearFocus()
+                        onRequestScanLocalAudio()
                     },
                     onPlayAllClick = {
                         onClearFocus()
@@ -243,21 +284,23 @@ internal fun DownloadsTabScreenContent(
                 )
             }
 
-            if (activeBatch != null) {
-                item(key = "offline_active_batch_card", contentType = "active_batch_banner") {
-                    BatchDownloadProgressCard(
-                        progress = activeBatch,
-                        reduceMotion = reduceMotion,
-                        onCancel = onCancelBatchDownload
-                    )
-                }
-            } else if (inFlightSingleCount > 0) {
-                item(key = "offline_single_downloads_banner", contentType = "active_single_banner") {
-                    ActiveSingleDownloadsCard(count = inFlightSingleCount)
+            if (selectedTab == DownloadsSourceTab.OFFLINE) {
+                if (activeBatch != null) {
+                    item(key = "offline_active_batch_card", contentType = "active_batch_banner") {
+                        BatchDownloadProgressCard(
+                            progress = activeBatch,
+                            reduceMotion = reduceMotion,
+                            onCancel = onCancelBatchDownload
+                        )
+                    }
+                } else if (inFlightSingleCount > 0) {
+                    item(key = "offline_single_downloads_banner", contentType = "active_single_banner") {
+                        ActiveSingleDownloadsCard(count = inFlightSingleCount)
+                    }
                 }
             }
 
-            if (offlineSongs.isNotEmpty()) {
+            if (activeSourceSongs.isNotEmpty()) {
                 item(key = "offline_filter_sort_controls", contentType = "filter_sort_controls") {
                     DownloadsFilterAndSortBar(
                         filterQuery = filterQuery,
@@ -271,78 +314,170 @@ internal fun DownloadsTabScreenContent(
                 }
             }
 
-            when {
-                offlineSongs.isEmpty() -> {
-                    item(key = "offline_empty_state", contentType = "empty_state") {
-                        DownloadsEmptyStateCard(onBrowseClick = onDiscoverMusicClick)
-                    }
-                }
-                displayedSongs.isEmpty() -> {
-                    item(key = "offline_filtered_empty_state", contentType = "empty_state") {
-                        DownloadsNoMatchesCard(
-                            query = filterQuery,
-                            onClearFilter = { filterQuery = "" }
-                        )
-                    }
-                }
-                else -> {
-                    item(key = "offline_tracks_section_header", contentType = "section_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (filterQuery.isNotBlank()) "Matching Tracks" else "Saved Tracks",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = AlabasterWhite
-                            )
-                            Text(
-                                text = "${displayedSongs.size} ready",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
-                                ),
-                                color = CyberCyan
+            if (selectedTab == DownloadsSourceTab.ON_DEVICE) {
+                when {
+                    !hasLocalAudioPermission -> {
+                        item(key = "local_audio_permission_card", contentType = "empty_state") {
+                            LocalAudioPermissionCard(
+                                onRequestPermission = {
+                                    audioPermissionLauncher.launch(LocalAudioScanner.requiredAudioPermission())
+                                }
                             )
                         }
                     }
-
-                    itemsIndexed(
-                        items = displayedSongs,
-                        key = { _, song -> "offline_tab_${song.id}" },
-                        contentType = { _, _ -> "song_track_row" }
-                    ) { _, song ->
-                        val isCurrentTrack = currentTrackId == song.id
-                        SongTrackRowCard(
-                            song = song,
-                            isCurrentTrack = isCurrentTrack,
-                            isPlaying = isCurrentTrack && isPlaying,
-                            isResolving = isCurrentTrack && isResolvingStream,
-                            isDownloaded = true,
-                            isDownloading = downloadingSongIds.contains(song.id),
-                            onPlayClick = {
-                                onClearFocus()
-                                onPlaySong(song, displayedSongs)
-                            },
-                            onAddToQueueClick = {
-                                onClearFocus()
-                                onAddToQueue(song)
-                            },
-                            onToggleFavoriteClick = { onToggleFavorite(song) },
-                            onToggleDownloadClick = { onToggleDownload(song) },
-                            onAddToPlaylistClick = {
-                                onClearFocus()
-                                onAddToPlaylist(song)
-                            },
-                            onOpenArtistClick = {
-                                onClearFocus()
-                                onOpenArtist(song.artist)
+                    isScanningLocalAudio && localDeviceSongs.isEmpty() -> {
+                        item(key = "local_audio_scanning_card", contentType = "active_single_banner") {
+                            LocalAudioScanningCard()
+                        }
+                    }
+                    localDeviceSongs.isEmpty() -> {
+                        item(key = "local_audio_empty_card", contentType = "empty_state") {
+                            LocalAudioEmptyCard(onRescanClick = onRequestScanLocalAudio)
+                        }
+                    }
+                    displayedSongs.isEmpty() -> {
+                        item(key = "local_filtered_empty_state", contentType = "empty_state") {
+                            DownloadsNoMatchesCard(
+                                query = filterQuery,
+                                onClearFilter = { filterQuery = "" }
+                            )
+                        }
+                    }
+                    else -> {
+                        item(key = "local_tracks_section_header", contentType = "section_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (filterQuery.isNotBlank()) "Matching Device Files" else "Device Audio",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = AlabasterWhite
+                                )
+                                Text(
+                                    text = "${displayedSongs.size} files",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = CyberCyan
+                                )
                             }
-                        )
+                        }
+
+                        itemsIndexed(
+                            items = displayedSongs,
+                            key = { _, song -> "local_device_tab_${song.id}" },
+                            contentType = { _, _ -> "song_track_row" }
+                        ) { _, song ->
+                            val isCurrentTrack = currentTrackId == song.id
+                            SongTrackRowCard(
+                                song = song,
+                                isCurrentTrack = isCurrentTrack,
+                                isPlaying = isCurrentTrack && isPlaying,
+                                isResolving = isCurrentTrack && isResolvingStream,
+                                isDownloaded = false,
+                                isDownloading = false,
+                                onPlayClick = {
+                                    onClearFocus()
+                                    onPlaySong(song, displayedSongs)
+                                },
+                                onAddToQueueClick = {
+                                    onClearFocus()
+                                    onAddToQueue(song)
+                                },
+                                onToggleFavoriteClick = { onToggleFavorite(song) },
+                                onToggleDownloadClick = null,
+                                onAddToPlaylistClick = {
+                                    onClearFocus()
+                                    onAddToPlaylist(song)
+                                },
+                                onOpenArtistClick = {
+                                    onClearFocus()
+                                    onOpenArtist(song.artist)
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                when {
+                    offlineSongs.isEmpty() -> {
+                        item(key = "offline_empty_state", contentType = "empty_state") {
+                            DownloadsEmptyStateCard(onBrowseClick = onDiscoverMusicClick)
+                        }
+                    }
+                    displayedSongs.isEmpty() -> {
+                        item(key = "offline_filtered_empty_state", contentType = "empty_state") {
+                            DownloadsNoMatchesCard(
+                                query = filterQuery,
+                                onClearFilter = { filterQuery = "" }
+                            )
+                        }
+                    }
+                    else -> {
+                        item(key = "offline_tracks_section_header", contentType = "section_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (filterQuery.isNotBlank()) "Matching Tracks" else "Saved Tracks",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = AlabasterWhite
+                                )
+                                Text(
+                                    text = "${displayedSongs.size} ready",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = CyberCyan
+                                )
+                            }
+                        }
+
+                        itemsIndexed(
+                            items = displayedSongs,
+                            key = { _, song -> "offline_tab_${song.id}" },
+                            contentType = { _, _ -> "song_track_row" }
+                        ) { _, song ->
+                            val isCurrentTrack = currentTrackId == song.id
+                            SongTrackRowCard(
+                                song = song,
+                                isCurrentTrack = isCurrentTrack,
+                                isPlaying = isCurrentTrack && isPlaying,
+                                isResolving = isCurrentTrack && isResolvingStream,
+                                isDownloaded = true,
+                                isDownloading = downloadingSongIds.contains(song.id),
+                                onPlayClick = {
+                                    onClearFocus()
+                                    onPlaySong(song, displayedSongs)
+                                },
+                                onAddToQueueClick = {
+                                    onClearFocus()
+                                    onAddToQueue(song)
+                                },
+                                onToggleFavoriteClick = { onToggleFavorite(song) },
+                                onToggleDownloadClick = { onToggleDownload(song) },
+                                onAddToPlaylistClick = {
+                                    onClearFocus()
+                                    onAddToPlaylist(song)
+                                },
+                                onOpenArtistClick = {
+                                    onClearFocus()
+                                    onOpenArtist(song.artist)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -364,15 +499,24 @@ internal fun DownloadsTabScreenContent(
 
 @Composable
 private fun DownloadsHeaderSection(
+    selectedTab: DownloadsSourceTab,
+    offlineCount: Int,
+    localCount: Int,
+    hasLocalAudioPermission: Boolean,
+    isScanningLocalAudio: Boolean,
     trackCount: Int,
     totalDurationText: String,
     totalStorageText: String,
     canPlay: Boolean,
+    onSelectTab: (DownloadsSourceTab) -> Unit,
     onClearAllClick: () -> Unit,
+    onRefreshLocalClick: () -> Unit,
     onPlayAllClick: () -> Unit,
     onShuffleClick: () -> Unit
 ) {
     val trackCountLabel = if (trackCount == 1) "1 track" else "$trackCount tracks"
+    val isOfflineTab = selectedTab == DownloadsSourceTab.OFFLINE
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -391,7 +535,7 @@ private fun DownloadsHeaderSection(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = "Downloads",
+                    text = if (isOfflineTab) "Downloads" else "On Device",
                     style = MaterialTheme.typography.headlineLarge.copy(
                         fontWeight = FontWeight.ExtraBold
                     ),
@@ -400,10 +544,18 @@ private fun DownloadsHeaderSection(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (trackCount > 0) {
-                        "$trackCountLabel · $totalDurationText · $totalStorageText"
+                    text = if (isOfflineTab) {
+                        if (trackCount > 0) {
+                            "$trackCountLabel · $totalDurationText · $totalStorageText"
+                        } else {
+                            "Saved tracks stay available without internet"
+                        }
                     } else {
-                        "Saved tracks stay available without internet"
+                        if (trackCount > 0) {
+                            "$trackCountLabel · $totalDurationText · MP3 / FLAC / M4A"
+                        } else {
+                            "Play audio files stored locally on your phone"
+                        }
                     },
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = JetBrainsMonoFontFamily
@@ -414,7 +566,7 @@ private fun DownloadsHeaderSection(
                 )
             }
 
-            if (trackCount > 0) {
+            if (isOfflineTab && trackCount > 0) {
                 OutlinedButton(
                     onClick = onClearAllClick,
                     shape = RoundedCornerShape(50),
@@ -442,6 +594,98 @@ private fun DownloadsHeaderSection(
                         ),
                         maxLines = 1
                     )
+                }
+            } else if (!isOfflineTab && hasLocalAudioPermission) {
+                OutlinedButton(
+                    onClick = onRefreshLocalClick,
+                    enabled = !isScanningLocalAudio,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(0.75.dp, CyberCyan.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = CyberCyan.copy(alpha = 0.10f),
+                        contentColor = CyberCyan
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = "Scan device audio" }
+                        .testTag("local_audio_refresh_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (isScanningLocalAudio) "Scanning" else "Scan",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Source switcher: Offline Downloads vs Local Device Files
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(CarbonSurface)
+                .border(0.6.dp, SubtleBorder.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            DownloadsSourceTab.entries.forEach { tab ->
+                val isSelected = selectedTab == tab
+                val countBadge = when (tab) {
+                    DownloadsSourceTab.OFFLINE -> offlineCount
+                    DownloadsSourceTab.ON_DEVICE -> localCount
+                }
+                val tabTag = if (tab == DownloadsSourceTab.OFFLINE) {
+                    "downloads_tab_offline"
+                } else {
+                    "downloads_tab_on_device"
+                }
+                Surface(
+                    onClick = { onSelectTab(tab) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) ElectricMint else CarbonSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .testTag(tabTag)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (tab == DownloadsSourceTab.OFFLINE) {
+                                Icons.Outlined.Download
+                            } else {
+                                Icons.Outlined.FolderOpen
+                            },
+                            contentDescription = null,
+                            tint = if (isSelected) ThemeOnPrimary else MutedSlate,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (countBadge > 0) "${tab.label} ($countBadge)" else tab.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isSelected) ThemeOnPrimary else AlabasterWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -911,4 +1155,190 @@ private fun ClearAllDownloadsDialog(
             }
         }
     )
+}
+
+@Composable
+private fun LocalAudioPermissionCard(
+    onRequestPermission: () -> Unit
+) {
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(0.6.dp, SubtleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("local_audio_permission_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(ElectricMint.copy(alpha = 0.14f))
+                    .border(0.75.dp, ElectricMint.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.FolderOpen,
+                    contentDescription = null,
+                    tint = ElectricMint,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Text(
+                text = "Play Local Audio Files",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = AlabasterWhite,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = "Scan MP3, FLAC, M4A, and OGG tracks already saved on your device. Everything stays local.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MutedSlate,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 360.dp)
+            )
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            Button(
+                onClick = onRequestPermission,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricMint,
+                    contentColor = ThemeOnPrimary
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("local_audio_grant_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.LibraryMusic,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Allow Audio Access",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalAudioScanningCard() {
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(0.6.dp, CyberCyan.copy(alpha = 0.4f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("local_audio_scanning_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularProgressIndicator(
+                color = CyberCyan,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Scanning audio files on your device...",
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = AlabasterWhite
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalAudioEmptyCard(
+    onRescanClick: () -> Unit
+) {
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(0.6.dp, SubtleBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("local_audio_empty_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(CyberCyan.copy(alpha = 0.14f))
+                    .border(0.75.dp, CyberCyan.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.LibraryMusic,
+                    contentDescription = null,
+                    tint = CyberCyan,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Text(
+                text = "No Local Audio Found",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = AlabasterWhite,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = "Add MP3, FLAC, M4A, or OGG files to your Music or Downloads folder, then scan again.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MutedSlate,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 360.dp)
+            )
+
+            OutlinedButton(
+                onClick = onRescanClick,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(0.75.dp, CyberCyan.copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = CarbonElevated,
+                    contentColor = CyberCyan
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("local_audio_rescan_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Scan Again",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
 }

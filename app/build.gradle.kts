@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.somify.xkpqzr"
     minSdk = 26
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.2.0"
+    versionCode = 6
+    versionName = "1.5.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -59,6 +59,7 @@ android {
   }
   buildFeatures {
     compose = true
+    buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {

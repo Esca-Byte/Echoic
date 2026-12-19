@@ -3,6 +3,9 @@ package com.example.service
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
@@ -10,6 +13,8 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -35,17 +40,20 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.MusicDao
 import com.example.data.local.MusicDatabase
 import com.example.data.local.PlaybackSessionStore
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.SongItem
+import com.example.data.remote.ScrobbleManager
 import com.example.data.remote.SponsorBlockClient
 import com.example.data.remote.SponsorSkipSegment
 import com.example.data.repository.MusicRepository
@@ -62,18 +70,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
 
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
     private lateinit var player: ExoPlayer
     private var crossfadePlayer: ExoPlayer? = null
     private lateinit var cacheDataSourceFactory: CacheDataSource.Factory
@@ -81,6 +95,23 @@ class PlaybackService : MediaSessionService() {
     private lateinit var audioAttributes: AudioAttributes
     private lateinit var forwardingPlayer: SpiralForwardingPlayer
     private lateinit var repository: MusicRepository
+    private var musicDao: MusicDao? = null
+
+    private var audioManager: AudioManager? = null
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var audioDeviceCallbackReadyAtMs: Long = 0L
+
+    // Android Auto browse cache (mediaId -> SongItem & parent queue)
+    private val autoSongCache = ConcurrentHashMap<String, SongItem>()
+    private val autoQueueBySongId = ConcurrentHashMap<String, List<SongItem>>()
+    private val autoSearchCache = ConcurrentHashMap<String, List<SongItem>>()
+    private val autoJson = Json { ignoreUnknownKeys = true }
+
+    // Scrobble session tracking (ListenBrainz & Last.fm)
+    private var scrobbleTrackId: String? = null
+    private var scrobbleListenedMs: Long = 0L
+    private var scrobbleSubmitted: Boolean = false
+    private var scrobbleStartedAtSec: Long = 0L
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
@@ -135,10 +166,11 @@ class PlaybackService : MediaSessionService() {
             clearResolvedCache = false
         )
 
-        val musicDao = runCatching {
+        val dao = runCatching {
             MusicDatabase.getInstance(applicationContext).musicDao()
         }.getOrNull()
-        repository = MusicRepository(musicDao)
+        musicDao = dao
+        repository = MusicRepository(dao)
 
         // Restore saved audio/EQ preferences immediately so cold-boot widget playback uses user profile
         val savedAudio = PlaybackSessionStore.loadAudioSettings(applicationContext)
@@ -178,6 +210,10 @@ class PlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
         val baseUpstreamFactory = DefaultDataSource.Factory(applicationContext, upstreamHttpFactory)
         val resolvingUpstreamFactory = ResolvingDataSource.Factory(baseUpstreamFactory) { dataSpec: DataSpec ->
+            val scheme = dataSpec.uri.scheme?.lowercase()
+            if (scheme == "content" || scheme == "file") {
+                return@Factory dataSpec
+            }
             val urlString = dataSpec.uri.toString()
             val dynamicUserAgent = MusicRepository.resolveStreamUserAgent(urlString)
             dataSpec.withAdditionalHeaders(mapOf("User-Agent" to dynamicUserAgent))
@@ -220,9 +256,14 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                isServiceCurrentlyPlaying = isPlaying
                 val activeSong = activeServiceSong ?: extractSongFromMediaItem(player.currentMediaItem)
                 MiniPlayerWidgetProvider.syncWidget(applicationContext, activeSong, isPlaying)
+                EchoicQuickSettingsTileService.requestTileSync(applicationContext)
                 broadcastCurrentTrackToSmartwatches(activeSong, isPlaying)
+                if (isPlaying && activeSong != null) {
+                    onTrackStartedForScrobble(activeSong)
+                }
                 if (!isPlaying && activeSong != null) {
                     persistServiceSessionSnapshot()
                 }
@@ -254,6 +295,7 @@ class PlaybackService : MediaSessionService() {
                         isShuffled = isServiceShuffled
                     )
                     MiniPlayerWidgetProvider.syncWidget(applicationContext, transitionedSong, player.isPlaying)
+                    EchoicQuickSettingsTileService.requestTileSync(applicationContext)
                     broadcastCurrentTrackToSmartwatches(transitionedSong, player.isPlaying)
                     persistServiceSessionSnapshot()
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && prevId != transitionedSong.id) {
@@ -261,6 +303,7 @@ class PlaybackService : MediaSessionService() {
                             _serviceEvents.emit(ServicePlaybackEvent.TrackTransitioned(transitionedSong))
                         }
                     }
+                    onTrackStartedForScrobble(transitionedSong)
                     loadSponsorBlockSegmentsForTrack(transitionedSong)
                     scheduleLookaheadPreResolve(transitionedSong)
                 }
@@ -385,9 +428,8 @@ class PlaybackService : MediaSessionService() {
             putBoolean(MediaConstants.EXTRAS_KEY_SLOT_RESERVATION_SEEK_TO_NEXT, true)
         }
 
-        mediaSession = MediaSession.Builder(this, forwardingPlayer)
+        mediaSession = MediaLibrarySession.Builder(this, forwardingPlayer, SpiralSessionCallback())
             .setSessionActivity(pendingIntent)
-            .setCallback(SpiralSessionCallback())
             .setBitmapLoader(CacheBitmapLoader(CoilMediaBitmapLoader(applicationContext)))
             .setExtras(sessionExtras)
             .setCustomLayout(
@@ -399,6 +441,69 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         setMediaNotificationProvider(EchoicMediaNotificationProvider(this))
+        registerBluetoothAudioDeviceCallback()
+    }
+
+    private fun registerBluetoothAudioDeviceCallback() {
+        runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            audioManager = am
+            audioDeviceCallbackReadyAtMs = System.currentTimeMillis() + 1_500L
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                    if (System.currentTimeMillis() < audioDeviceCallbackReadyAtMs) return
+                    val btDevice = addedDevices.firstOrNull { dev ->
+                        dev.isSink && isBluetoothOrCarAudioDevice(dev.type)
+                    } ?: return
+                    val deviceLabel = btDevice.productName?.toString()?.trim().orEmpty()
+                        .ifBlank { "Bluetooth Audio" }
+                    handleBluetoothOrCarAudioConnected(deviceLabel)
+                }
+            }
+            audioDeviceCallback = cb
+            am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+        }
+    }
+
+    private fun isBluetoothOrCarAudioDevice(deviceType: Int): Boolean {
+        val isBleHeadset = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            (deviceType == AudioDeviceInfo.TYPE_BLE_HEADSET || deviceType == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+        return deviceType == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            deviceType == AudioDeviceInfo.TYPE_BUS ||
+            isBleHeadset
+    }
+
+    private fun handleBluetoothOrCarAudioConnected(deviceName: String) {
+        val btSettings = PlaybackSessionStore.loadBluetoothBehaviorSettings(applicationContext)
+        if (btSettings.autoResumeOnConnect && ::player.isInitialized && !player.isPlaying) {
+            if (player.mediaItemCount > 0) {
+                player.play()
+            } else {
+                ensureQueueLoadedFromStorage()
+                val saved = PlaybackSessionStore.loadSession(applicationContext)
+                val target = activeServiceSong ?: saved?.currentTrack
+                val resumePos = saved?.takeIf { it.currentTrack?.id == target?.id }?.progressMs ?: 0L
+                if (target != null) {
+                    resolveAndPlayInService(target, startPositionMs = resumePos)
+                }
+            }
+        }
+        if (btSettings.autoDrivingModeOnConnect) {
+            serviceScope.launch {
+                _serviceEvents.emit(ServicePlaybackEvent.BluetoothAudioConnected(deviceName))
+            }
+        }
+    }
+
+    private fun onTrackStartedForScrobble(song: SongItem) {
+        if (scrobbleTrackId == song.id) return
+        scrobbleTrackId = song.id
+        scrobbleListenedMs = 0L
+        scrobbleSubmitted = false
+        scrobbleStartedAtSec = System.currentTimeMillis() / 1000L
+        serviceScope.launch {
+            runCatching { ScrobbleManager.submitNowPlaying(applicationContext, song) }
+        }
     }
 
     private fun broadcastCurrentTrackToSmartwatches(
@@ -609,6 +714,23 @@ class PlaybackService : MediaSessionService() {
                     val cfSec = crossfadeSeconds
                     val totalDur = player.duration
                     val currentPos = player.currentPosition.coerceAtLeast(0L)
+
+                    // Scrobble eligibility tracking (ListenBrainz & Last.fm)
+                    if (scrobbleTrackId != activeSong.id) {
+                        onTrackStartedForScrobble(activeSong)
+                    } else if (!scrobbleSubmitted) {
+                        scrobbleListenedMs += 250L
+                        val effectiveDurMs = if (totalDur > 0L) totalDur else activeSong.durationMs
+                        if (ScrobbleManager.isEligibleForScrobble(scrobbleListenedMs, effectiveDurMs)) {
+                            scrobbleSubmitted = true
+                            val startedAt = scrobbleStartedAtSec
+                            serviceScope.launch {
+                                runCatching {
+                                    ScrobbleManager.submitCompletedListen(applicationContext, activeSong, startedAt)
+                                }
+                            }
+                        }
+                    }
 
                     // SponsorBlock auto-skip for YouTube non-music intros, outros & off-topic segments
                     if (sponsorBlockEnabled &&
@@ -1668,7 +1790,208 @@ class PlaybackService : MediaSessionService() {
         player.volume = 1.0f
     }
 
-    private inner class SpiralSessionCallback : MediaSession.Callback {
+    private inner class SpiralSessionCallback : MediaLibrarySession.Callback {
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val root = buildAutoFolderMediaItem(
+                mediaId = AUTO_ROOT_ID,
+                title = "Echoic",
+                mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
+            )
+            return Futures.immediateFuture(LibraryResult.ofItem(root, params))
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            return serviceScope.future(Dispatchers.IO) {
+                val items: List<MediaItem> = when {
+                    parentId == AUTO_ROOT_ID -> listOf(
+                        buildAutoFolderMediaItem(AUTO_RECENT_ID, "Recently Played", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
+                        buildAutoFolderMediaItem(AUTO_LIKED_ID, "Liked Songs", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
+                        buildAutoFolderMediaItem(AUTO_PLAYLISTS_ID, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
+                        buildAutoFolderMediaItem(AUTO_DOWNLOADS_ID, "Downloads", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                    )
+                    parentId == AUTO_RECENT_ID -> {
+                        val songs = runCatching {
+                            musicDao?.getRecentlyPlayedSongs()?.first()?.map { it.toSongItem() }
+                        }.getOrNull().orEmpty()
+                        registerAutoBrowseQueue(songs)
+                    }
+                    parentId == AUTO_LIKED_ID -> {
+                        val songs = runCatching {
+                            musicDao?.getAllFavorites()?.first()?.map { it.toSongItem() }
+                        }.getOrNull().orEmpty()
+                        registerAutoBrowseQueue(songs)
+                    }
+                    parentId == AUTO_DOWNLOADS_ID -> {
+                        val songs = runCatching {
+                            musicDao?.getAllOfflineSongs()?.first()?.map { it.toSongItem() }
+                        }.getOrNull().orEmpty()
+                        registerAutoBrowseQueue(songs)
+                    }
+                    parentId == AUTO_PLAYLISTS_ID -> {
+                        val playlists = runCatching {
+                            musicDao?.getAllImportedPlaylists()?.first()
+                        }.getOrNull().orEmpty()
+                        playlists.map { pl ->
+                            buildAutoFolderMediaItem(
+                                mediaId = "$AUTO_PLAYLIST_PREFIX${pl.id}",
+                                title = pl.title,
+                                mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
+                                subtitle = pl.subtitle,
+                                artworkUrl = pl.artworkUrl
+                            )
+                        }
+                    }
+                    parentId.startsWith(AUTO_PLAYLIST_PREFIX) -> {
+                        val plId = parentId.removePrefix(AUTO_PLAYLIST_PREFIX)
+                        val entity = runCatching { musicDao?.getImportedPlaylistById(plId) }.getOrNull()
+                        val songs = if (entity != null && entity.tracksJson.isNotBlank()) {
+                            runCatching {
+                                autoJson.decodeFromString(ListSerializer(SongItem.serializer()), entity.tracksJson)
+                            }.getOrDefault(emptyList())
+                        } else {
+                            emptyList()
+                        }
+                        registerAutoBrowseQueue(songs)
+                    }
+                    else -> emptyList()
+                }
+                val startIdx = (page * pageSize).coerceAtLeast(0)
+                val sliced = if (startIdx < items.size) {
+                    items.subList(startIdx, minOf(startIdx + pageSize, items.size))
+                } else {
+                    emptyList()
+                }
+                LibraryResult.ofItemList(ImmutableList.copyOf(sliced), params)
+            }
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val cached = autoSongCache[mediaId]
+            if (cached != null) {
+                return Futures.immediateFuture(LibraryResult.ofItem(buildMediaItemForSong(cached), null))
+            }
+            val folder = when (mediaId) {
+                AUTO_ROOT_ID -> buildAutoFolderMediaItem(AUTO_ROOT_ID, "Echoic", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+                AUTO_RECENT_ID -> buildAutoFolderMediaItem(AUTO_RECENT_ID, "Recently Played", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                AUTO_LIKED_ID -> buildAutoFolderMediaItem(AUTO_LIKED_ID, "Liked Songs", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                AUTO_PLAYLISTS_ID -> buildAutoFolderMediaItem(AUTO_PLAYLISTS_ID, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                AUTO_DOWNLOADS_ID -> buildAutoFolderMediaItem(AUTO_DOWNLOADS_ID, "Downloads", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+                else -> null
+            }
+            return if (folder != null) {
+                Futures.immediateFuture(LibraryResult.ofItem(folder, null))
+            } else {
+                Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+            }
+        }
+
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<Void>> {
+            val trimmed = query.trim()
+            if (trimmed.isBlank()) {
+                return Futures.immediateFuture(LibraryResult.ofVoid(params))
+            }
+            serviceScope.launch(Dispatchers.IO) {
+                val songs = runCatching {
+                    repository.search(trimmed).firstOrNull { it.isNotEmpty() }.orEmpty().take(20)
+                }.getOrDefault(emptyList())
+                autoSearchCache[trimmed] = songs
+                registerAutoBrowseQueue(songs)
+                session.notifySearchResultChanged(browser, query, songs.size, params)
+            }
+            return Futures.immediateFuture(LibraryResult.ofVoid(params))
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val songs = autoSearchCache[query.trim()].orEmpty()
+            val items = songs.map { buildMediaItemForSong(it) }
+            val startIdx = (page * pageSize).coerceAtLeast(0)
+            val sliced = if (startIdx < items.size) {
+                items.subList(startIdx, minOf(startIdx + pageSize, items.size))
+            } else {
+                emptyList()
+            }
+            return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(sliced), params))
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>
+        ): ListenableFuture<MutableList<MediaItem>> {
+            val firstRequested = mediaItems.firstOrNull()
+            if (firstRequested != null && firstRequested.localConfiguration?.uri == null) {
+                val matchedSong = autoSongCache[firstRequested.mediaId]
+                    ?: extractSongFromMediaItem(firstRequested)
+                if (matchedSong != null) {
+                    val parentQueue = autoQueueBySongId[matchedSong.id].orEmpty().ifEmpty { listOf(matchedSong) }
+                    serviceQueue = parentQueue
+                    activeServiceSong = matchedSong
+                    resolveAndPlayInService(matchedSong, startPositionMs = 0L)
+                    return Futures.immediateFuture(mutableListOf())
+                }
+            }
+            return super.onAddMediaItems(mediaSession, controller, mediaItems)
+        }
+
+        private fun registerAutoBrowseQueue(songs: List<SongItem>): List<MediaItem> {
+            songs.forEach { song ->
+                autoSongCache[song.id] = song
+                autoQueueBySongId[song.id] = songs
+            }
+            return songs.map { buildMediaItemForSong(it) }
+        }
+
+        private fun buildAutoFolderMediaItem(
+            mediaId: String,
+            title: String,
+            mediaType: Int,
+            subtitle: String = "",
+            artworkUrl: String = ""
+        ): MediaItem {
+            val meta = MediaMetadata.Builder()
+                .setTitle(title)
+                .setDisplayTitle(title)
+                .setSubtitle(subtitle)
+                .setIsBrowsable(true)
+                .setIsPlayable(false)
+                .setMediaType(mediaType)
+            if (artworkUrl.isNotBlank()) {
+                meta.setArtworkUri(Uri.parse(artworkUrl))
+            }
+            return MediaItem.Builder()
+                .setMediaId(mediaId)
+                .setMediaMetadata(meta.build())
+                .build()
+        }
+
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo
@@ -1866,7 +2189,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
         return mediaSession
     }
 
@@ -1887,6 +2210,12 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        isServiceCurrentlyPlaying = false
+        EchoicQuickSettingsTileService.requestTileSync(applicationContext)
+        runCatching {
+            audioDeviceCallback?.let { cb -> audioManager?.unregisterAudioDeviceCallback(cb) }
+        }
+        audioDeviceCallback = null
         persistServiceSessionSnapshot()
         releaseTransitionWakeLock()
         fadeOutJob?.cancel()
@@ -1918,6 +2247,7 @@ class PlaybackService : MediaSessionService() {
         data class ShuffleToggled(val isShuffled: Boolean) : ServicePlaybackEvent
         data class AutoQueueReplenished(val songs: List<SongItem>) : ServicePlaybackEvent
         data class SponsorSegmentSkipped(val label: String) : ServicePlaybackEvent
+        data class BluetoothAudioConnected(val deviceName: String) : ServicePlaybackEvent
         data object SleepTimerEndedTrack : ServicePlaybackEvent
     }
 
@@ -1965,10 +2295,21 @@ class PlaybackService : MediaSessionService() {
         private const val EXTRA_SONG_MOOD = "extra_song_mood"
         private const val EXTRA_SONG_FAVORITE = "extra_song_favorite"
 
+        private const val AUTO_ROOT_ID = "echoic_auto_root"
+        private const val AUTO_RECENT_ID = "echoic_auto_recent"
+        private const val AUTO_LIKED_ID = "echoic_auto_liked"
+        private const val AUTO_PLAYLISTS_ID = "echoic_auto_playlists"
+        private const val AUTO_DOWNLOADS_ID = "echoic_auto_downloads"
+        private const val AUTO_PLAYLIST_PREFIX = "echoic_auto_pl:"
+
         private const val MAX_CACHE_BYTES = 500L * 1024L * 1024L // 500MB LRU Disk Cache
 
         @Volatile
         private var simpleCacheInstance: SimpleCache? = null
+
+        @Volatile
+        var isServiceCurrentlyPlaying: Boolean = false
+            private set
 
         @Volatile
         var serviceQueue: List<SongItem> = emptyList()

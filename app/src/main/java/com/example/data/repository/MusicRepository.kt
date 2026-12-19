@@ -30,8 +30,10 @@ import com.example.data.model.SharedLinkKind
 import com.example.data.model.SongItem
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.TimeOfDayShelfData
+import com.example.data.local.LocalAudioScanner
 import com.example.data.remote.AmazonMusicPlaylistExtractor
 import com.example.data.remote.AppleMusicExtractor
+import com.example.data.remote.SoundCloudExtractor
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.net.URLDecoder
@@ -919,6 +921,14 @@ class MusicRepository(
                         fallbackTitleHint = playlist.searchFallbackQuery.ifBlank { playlist.title }
                     ) ?: throw IllegalStateException("Could not sync Apple Music playlist")
                     refreshedApple.copy(id = playlist.id)
+                }
+                (playlist.id.startsWith(SoundCloudExtractor.PLAYLIST_ID_PREFIX) || playlist.sourcePlatform.equals("SoundCloud", ignoreCase = true)) &&
+                    playlist.remotePlaylistId.isNotBlank() -> {
+                    val refreshedSc = SoundCloudExtractor.fetchPlaylist(
+                        url = playlist.remotePlaylistId,
+                        fallbackTitleHint = playlist.searchFallbackQuery.ifBlank { playlist.title }
+                    ) ?: throw IllegalStateException("Could not sync SoundCloud playlist")
+                    refreshedSc.copy(id = playlist.id)
                 }
                 (playlist.id.startsWith("imported_spotify_") || playlist.sourcePlatform.equals("Spotify", ignoreCase = true)) &&
                     playlist.remotePlaylistId.isNotBlank() -> {
@@ -2408,6 +2418,8 @@ class MusicRepository(
             lower.contains("amzn.asia") ||
             lower.contains("deezer.page.link") ||
             lower.contains("dzr.page.link") ||
+            lower.contains("on.soundcloud.com") ||
+            lower.contains("snd.sc") ||
             lower.contains("youtu.be")
         if (!needsExpand) return url
 
@@ -2452,6 +2464,7 @@ class MusicRepository(
         val platform = when {
             AmazonMusicPlaylistExtractor.isAmazonMusicUrl(lower) -> "Amazon Music"
             AppleMusicExtractor.isAppleMusicUrl(lower) -> "Apple Music"
+            SoundCloudExtractor.isSoundCloudUrl(lower) -> "SoundCloud"
             lower.contains("spotify.com") || lower.contains("spotify.link") || lower.contains("spoti.fi") -> "Spotify"
             lower.contains("music.youtube.com") || lower.contains("youtube.com") || lower.contains("youtu.be") -> "YouTube Music"
             lower.contains("deezer.com") || lower.contains("deezer.page.link") || lower.contains("dzr.page.link") -> "Deezer"
@@ -2461,6 +2474,7 @@ class MusicRepository(
 
         val isPlaylist = lower.contains("/playlist") ||
             AppleMusicExtractor.isAppleMusicPlaylistOrAlbumUrl(extracted) ||
+            SoundCloudExtractor.isSoundCloudPlaylistUrl(extracted) ||
             lower.contains("/user-playlists") ||
             lower.contains("/my/playlists") ||
             lower.contains("list=") ||
@@ -2474,11 +2488,14 @@ class MusicRepository(
             lower.contains("spotify.link") ||
             lower.contains("spoti.fi") ||
             lower.contains("deezer.page.link") ||
-            lower.contains("dzr.page.link")
+            lower.contains("dzr.page.link") ||
+            lower.contains("on.soundcloud.com") ||
+            lower.contains("snd.sc")
 
         val isExplicitTrack = (lower.contains("/track") && !lower.contains("playlist")) ||
             (lower.contains("/song") && !lower.contains("playlist")) ||
             AppleMusicExtractor.isAppleMusicTrackUrl(extracted) ||
+            SoundCloudExtractor.isSoundCloudTrackUrl(extracted) ||
             ((lower.contains("watch?v=") || lower.contains("youtu.be/")) && !lower.contains("list="))
 
         return PendingSharedMedia(
@@ -2538,6 +2555,12 @@ class MusicRepository(
                         extractedApple
                     }
                     finalSong.also { songMetadataCache[it.id] = it }
+                }
+
+                SoundCloudExtractor.isSoundCloudUrl(lower) -> {
+                    val scTrack = SoundCloudExtractor.fetchTrack(resolvedUrl)
+                        ?: throw IllegalArgumentException("Could not read SoundCloud track details")
+                    scTrack.also { songMetadataCache[it.id] = it }
                 }
 
                 lower.contains("spotify.com") -> {
@@ -3371,6 +3394,14 @@ class MusicRepository(
                     val appleTitleHint = AppleMusicExtractor.extractSlugTitle(resolvedUrl)
                     AppleMusicExtractor.fetchPlaylistOrAlbum(resolvedUrl, fallbackTitleHint = appleTitleHint)
                         ?: throw IllegalArgumentException("Could not read tracks from this Apple Music link. Make sure the playlist is public.")
+                }
+
+                // 1.6 SoundCloud Playlist or Track Link (soundcloud.com / on.soundcloud.com)
+                SoundCloudExtractor.isSoundCloudUrl(lowerUrl) -> {
+                    val slugHint = resolvedUrl.substringBefore("?").trimEnd('/').substringAfterLast('/')
+                        .replace('-', ' ').trim()
+                    SoundCloudExtractor.fetchPlaylist(resolvedUrl, fallbackTitleHint = slugHint)
+                        ?: throw IllegalArgumentException("Could not read tracks from this SoundCloud link. Make sure it is public.")
                 }
 
                 // 2. Spotify Playlist Link (https://open.spotify.com/playlist/{id})
@@ -4996,6 +5027,15 @@ class MusicRepository(
                     fetchAmazonMusicPlaylist(targetUrl, playlist.searchFallbackQuery.ifBlank { playlist.title }).preloadedTracks
                 }.getOrDefault(emptyList())
             }
+            (playlist.id.startsWith(SoundCloudExtractor.PLAYLIST_ID_PREFIX) || playlist.sourcePlatform.equals("SoundCloud", ignoreCase = true)) &&
+                playlist.remotePlaylistId.startsWith("http", ignoreCase = true) -> {
+                runCatching {
+                    SoundCloudExtractor.fetchPlaylist(
+                        url = playlist.remotePlaylistId,
+                        fallbackTitleHint = playlist.searchFallbackQuery.ifBlank { playlist.title }
+                    )?.preloadedTracks.orEmpty()
+                }.getOrDefault(emptyList())
+            }
             else -> emptyList()
         }
 
@@ -5750,7 +5790,7 @@ class MusicRepository(
         if (trimmed.isEmpty()) return@withContext emptyList()
 
         val localMatches = filterMatchingLocalPlaylists(trimmed, localPlaylists)
-        val (remoteSpotify, remoteSaavn, remoteYtm, remoteDeezer) = coroutineScope {
+        val (remoteSpotify, remoteSaavn, remoteYtm, remoteDeezer, remoteSoundCloud) = coroutineScope {
             val spotifyDef = async {
                 runCatching { searchPublicSpotifyPlaylists(trimmed) }.getOrDefault(emptyList())
             }
@@ -5763,7 +5803,10 @@ class MusicRepository(
             val deezerDef = async {
                 runCatching { searchDeezerPlaylists(trimmed) }.getOrDefault(emptyList())
             }
-            listOf(spotifyDef.await(), saavnDef.await(), ytmDef.await(), deezerDef.await())
+            val scDef = async {
+                runCatching { SoundCloudExtractor.searchPlaylists(trimmed, limit = 6) }.getOrDefault(emptyList())
+            }
+            listOf(spotifyDef.await(), saavnDef.await(), ytmDef.await(), deezerDef.await(), scDef.await())
         }
 
         val allSpotify = (remoteSpotify + localMatches.filter { it.sourcePlatform.equals("Spotify", ignoreCase = true) })
@@ -5771,12 +5814,20 @@ class MusicRepository(
         val otherLocal = localMatches.filterNot { it.sourcePlatform.equals("Spotify", ignoreCase = true) }
 
         val interleaved = buildList {
-            val maxLen = maxOf(allSpotify.size, remoteSaavn.size, remoteYtm.size, remoteDeezer.size, otherLocal.size)
+            val maxLen = maxOf(
+                allSpotify.size,
+                remoteSaavn.size,
+                remoteYtm.size,
+                remoteDeezer.size,
+                remoteSoundCloud.size,
+                otherLocal.size
+            )
             for (i in 0 until maxLen) {
                 if (i < allSpotify.size) add(allSpotify[i])
                 if (i < remoteSaavn.size) add(remoteSaavn[i])
                 if (i < remoteYtm.size) add(remoteYtm[i])
                 if (i < remoteDeezer.size) add(remoteDeezer[i])
+                if (i < remoteSoundCloud.size) add(remoteSoundCloud[i])
                 if (i < otherLocal.size) add(otherLocal[i])
             }
         }
@@ -5930,11 +5981,15 @@ class MusicRepository(
             val deezerDeferred = async {
                 runCatching { searchDeezerCatalog(apiQuery) }.getOrDefault(emptyList())
             }
+            val soundCloudDeferred = async {
+                runCatching { SoundCloudExtractor.searchTracks(apiQuery, limit = 12) }.getOrDefault(emptyList())
+            }
 
             val saavnSongs = (saavnDeferred.await() + saavnTitleOnlyDeferred.await()).distinctBy { it.id }
             val ytSongs = (ytMusicDeferred.await() + ytVideoDeferred.await()).distinctBy { it.id }
             val itunesSongs = itunesDeferred.await()
             val deezerSongs = deezerDeferred.await()
+            val soundCloudSongs = soundCloudDeferred.await()
 
             // Track catalog rank & cross-platform popularity consensus for each canonical (title, primaryArtist)
             val popularityBonusMap = HashMap<String, Int>()
@@ -5981,11 +6036,13 @@ class MusicRepository(
             }
 
             ytSongs.forEach { songMetadataCache[it.id] = it }
+            soundCloudSongs.forEach { songMetadataCache[it.id] = it }
             val enrichedItunes = itunesSongs.map(enrichSyntheticWithVerifiedSaavn)
             val enrichedDeezer = deezerSongs.map(enrichSyntheticWithVerifiedSaavn)
 
-            val allCandidates = (saavnSongs + ytSongs + enrichedItunes + enrichedDeezer)
+            val primaryCandidates = (saavnSongs + ytSongs + enrichedItunes + enrichedDeezer)
                 .distinctBy { "${canonicalSongTitle(it.title).ifBlank { normalizeToken(it.title) }}|${normalizeToken(it.artist)}" }
+            val allCandidates = (primaryCandidates + soundCloudSongs).distinctBy { it.id }
 
             val countryFamousArtistsLower = (
                 indianIndieScene + punjabiPopScene + desiHipHopScene +
@@ -6812,6 +6869,15 @@ class MusicRepository(
 
             val cachedSong = songMetadataCache[videoId]
 
+            // 1.5 Local device audio track (`content://` MediaStore URI)
+            if (LocalAudioScanner.isLocalAudioSongId(videoId)) {
+                val localUri = cachedSong?.localFilePath?.takeIf { it.isNotBlank() }
+                    ?: cachedSong?.streamUrl?.takeIf { it.isNotBlank() }
+                if (!localUri.isNullOrBlank()) {
+                    return@runCatching localUri
+                }
+            }
+
             // 2. If this is a JioSaavn song ID, fetch its official details directly
             if (videoId.startsWith("saavn_")) {
                 val directSaavn = fetchJioSaavnSongById(videoId)
@@ -6821,12 +6887,24 @@ class MusicRepository(
                 }
             }
 
+            // 2.5 If this is a SoundCloud track ID, resolve its progressive stream URL directly
+            if (SoundCloudExtractor.isSoundCloudTrackId(videoId)) {
+                val directScUrl = SoundCloudExtractor.resolveStreamUrl(videoId)
+                if (!directScUrl.isNullOrBlank()) {
+                    resolvedStreamCache[videoId] = directScUrl
+                    return@runCatching directScUrl
+                }
+            }
+
             val isDirectYouTubeId = videoId.isNotBlank() &&
                 !videoId.startsWith("itunes_") &&
                 !videoId.startsWith("saavn_") &&
                 !videoId.startsWith("deezer_") &&
                 !videoId.startsWith("spotify_") &&
-                !videoId.startsWith("amazon_")
+                !videoId.startsWith("amazon_") &&
+                !videoId.startsWith("apple_") &&
+                !videoId.startsWith(SoundCloudExtractor.TRACK_ID_PREFIX) &&
+                !videoId.startsWith(LocalAudioScanner.LOCAL_AUDIO_ID_PREFIX)
 
             // 3. CRITICAL: If videoId is ALREADY a direct YouTube videoId (e.g. "Katana" by "Panjeta" from YouTube search),
             // race all InnerTube clients in parallel FIRST (~250-600ms) so we play the exact track immediately.
@@ -6971,12 +7049,19 @@ class MusicRepository(
         // Evict the failed/expired URL immediately so it is never served again
         invalidateStreamUrl(song.id, failedUrl)
 
+        if (LocalAudioScanner.isLocalAudioSongId(song.id)) {
+            return@withContext song.localFilePath.ifBlank { song.streamUrl }.takeIf { it.isNotBlank() }
+        }
+
         val isDirectYouTubeId = song.id.isNotBlank() &&
             !song.id.startsWith("itunes_") &&
             !song.id.startsWith("saavn_") &&
             !song.id.startsWith("deezer_") &&
             !song.id.startsWith("spotify_") &&
-            !song.id.startsWith("amazon_")
+            !song.id.startsWith("amazon_") &&
+            !song.id.startsWith("apple_") &&
+            !song.id.startsWith(SoundCloudExtractor.TRACK_ID_PREFIX) &&
+            !song.id.startsWith(LocalAudioScanner.LOCAL_AUDIO_ID_PREFIX)
 
         // 1. If this is a YouTube song, first race alternate InnerTube clients / Piped for the EXACT same videoId
         if (isDirectYouTubeId) {

@@ -1397,7 +1397,7 @@ private fun ImportPlaylistBottomSheet(
     onDismiss: () -> Unit
 ) {
     val supportedPlatforms = remember {
-        listOf("Apple Music", "Spotify", "YouTube Music", "Amazon Music", "JioSaavn", "Deezer")
+        listOf("Apple Music", "Spotify", "SoundCloud", "YouTube Music", "Amazon Music", "JioSaavn", "Deezer")
     }
 
     ModalBottomSheet(

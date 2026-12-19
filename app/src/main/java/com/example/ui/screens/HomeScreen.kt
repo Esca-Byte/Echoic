@@ -830,6 +830,9 @@ private fun DownloadsTabBridge(
     val offlineSongs by viewModel.offlineSongs.collectAsStateWithLifecycle()
     val downloadingSongIds by viewModel.downloadingSongIds.collectAsStateWithLifecycle()
     val batchDownloadProgress by viewModel.batchDownloadProgress.collectAsStateWithLifecycle()
+    val localDeviceSongs by viewModel.localDeviceSongs.collectAsStateWithLifecycle()
+    val hasLocalAudioPermission by viewModel.hasLocalAudioPermission.collectAsStateWithLifecycle()
+    val isScanningLocalAudio by viewModel.isScanningLocalAudio.collectAsStateWithLifecycle()
 
     DownloadsTabScreenContent(
         offlineSongs = offlineSongs,
@@ -849,7 +852,13 @@ private fun DownloadsTabBridge(
         onAddToPlaylist = onAddToPlaylist,
         onOpenArtist = viewModel::openArtistHub,
         onDiscoverMusicClick = { viewModel.selectBottomTab(BottomNavTab.SEARCH) },
-        onClearFocus = onClearFocus
+        onClearFocus = onClearFocus,
+        localDeviceSongs = localDeviceSongs,
+        hasLocalAudioPermission = hasLocalAudioPermission,
+        isScanningLocalAudio = isScanningLocalAudio,
+        onRequestScanLocalAudio = {
+            viewModel.refreshLocalAudioPermissionAndScan(silentIfNoPermission = false)
+        }
     )
 }
 
@@ -866,6 +875,9 @@ private fun SettingsTabBridge(
     val audioQualitySettings by viewModel.audioQualitySettings.collectAsStateWithLifecycle()
     val storageBreakdown by viewModel.storageBreakdown.collectAsStateWithLifecycle()
     val appUpdateInfo by viewModel.appUpdateInfo.collectAsStateWithLifecycle()
+    val bluetoothSettings by viewModel.bluetoothSettings.collectAsStateWithLifecycle()
+    val scrobbleSettings by viewModel.scrobbleSettings.collectAsStateWithLifecycle()
+    val pendingScrobbleCount by viewModel.pendingScrobbleCount.collectAsStateWithLifecycle()
     val selectedTasteGenres by viewModel.selectedTasteGenres.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -890,6 +902,14 @@ private fun SettingsTabBridge(
         onSetSponsorBlockEnabled = viewModel::setSponsorBlockEnabled,
         onExportLibraryBackup = viewModel::exportLibraryBackupToUri,
         onImportLibraryBackup = viewModel::importLibraryBackupFromUri,
+        bluetoothSettings = bluetoothSettings,
+        onSetAutoResumeOnBluetooth = viewModel::setAutoResumeOnBluetooth,
+        onSetAutoDrivingModeOnBluetooth = viewModel::setAutoDrivingModeOnBluetooth,
+        scrobbleSettings = scrobbleSettings,
+        pendingScrobbleCount = pendingScrobbleCount,
+        onSaveScrobbleSettings = viewModel::saveScrobbleSettings,
+        onSignInLastFm = viewModel::signInLastFm,
+        onFlushPendingScrobbles = viewModel::flushPendingScrobbles,
         themeState = themeState,
         onSelectThemePreset = viewModel::selectThemePreset,
         onSetAmoledPureBlack = viewModel::setAmoledPureBlack,
@@ -5186,6 +5206,9 @@ private fun SearchTabScreenContent(
             SearchFilterType.DEEZER -> activePlaylistsSource.filter {
                 it.sourcePlatform.contains("Deezer", ignoreCase = true)
             }
+            SearchFilterType.SOUNDCLOUD -> activePlaylistsSource.filter {
+                it.sourcePlatform.contains("SoundCloud", ignoreCase = true)
+            }
         }
     }
 
@@ -5197,10 +5220,15 @@ private fun SearchTabScreenContent(
                     !it.id.startsWith("deezer_") &&
                     !it.id.startsWith("itunes_") &&
                     !it.id.startsWith("spotify_") &&
-                    !it.id.startsWith("amazon_")
+                    !it.id.startsWith("amazon_") &&
+                    !it.id.startsWith("sc_trk_") &&
+                    !it.id.startsWith("local_audio_")
             }
             SearchFilterType.JIOSAAVN -> activeSongsSource.filter { it.id.startsWith("saavn_") }
             SearchFilterType.DEEZER -> activeSongsSource.filter { it.id.startsWith("deezer_") }
+            SearchFilterType.SOUNDCLOUD -> activeSongsSource.filter {
+                it.id.startsWith("sc_trk_") || it.moodCategory.equals("SoundCloud", ignoreCase = true)
+            }
             else -> activeSongsSource
         }
     }

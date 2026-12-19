@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -309,38 +310,68 @@ fun AppUpdateCheckerCard(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = if (updateInfo.isUpdateAvailable) "Update Available" else "App Version",
+                            text = if (updateInfo.isUpdateAvailable) "Update Available" else "App Updates",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = AlabasterWhite,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val sizeSuffix = if (updateInfo.apkSizeBytes > 0L) {
+                            " · ${formatCacheSize(updateInfo.apkSizeBytes)}"
+                        } else {
+                            ""
+                        }
+                        val statusColor = when {
+                            updateInfo.isUpdateAvailable -> ElectricMint
+                            !updateInfo.errorMessage.isNullOrBlank() -> SunsetCoral
+                            else -> MutedSlate
+                        }
                         Text(
                             text = when {
-                                updateInfo.isChecking -> "Checking GitHub..."
-                                updateInfo.isUpdateAvailable -> "v${updateInfo.currentVersionName} → ${updateInfo.latestVersionTag}"
-                                updateInfo.hasChecked && updateInfo.errorMessage == null -> "v${updateInfo.currentVersionName} · Up to date"
-                                else -> "Current version v${updateInfo.currentVersionName}"
+                                updateInfo.isChecking -> "v${updateInfo.currentVersionName} · Checking GitHub..."
+                                updateInfo.isUpdateAvailable ->
+                                    "v${updateInfo.currentVersionName} → ${updateInfo.latestVersionTag}$sizeSuffix"
+                                !updateInfo.errorMessage.isNullOrBlank() ->
+                                    "v${updateInfo.currentVersionName} · ${updateInfo.errorMessage}"
+                                updateInfo.hasChecked -> "v${updateInfo.currentVersionName} · Up to date"
+                                else -> "v${updateInfo.currentVersionName}"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (updateInfo.isUpdateAvailable) ElectricMint else MutedSlate,
+                            color = statusColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                SoftTonalCircleIconButton(
-                    icon = Icons.Outlined.Refresh,
-                    contentDescription = "Check for updates",
-                    onClick = onCheckForUpdates,
-                    enabled = !updateInfo.isChecking,
-                    size = 34.dp,
-                    iconSize = 16.dp,
-                    inactiveTint = MutedSlate,
-                    containerColor = CarbonElevated,
-                    modifier = Modifier.testTag("settings_check_updates_button")
-                )
+                if (updateInfo.isChecking) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(CarbonElevated)
+                            .testTag("settings_check_updates_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = CyberCyan,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else {
+                    SoftTonalCircleIconButton(
+                        icon = Icons.Outlined.Refresh,
+                        contentDescription = "Check for updates",
+                        onClick = onCheckForUpdates,
+                        enabled = true,
+                        size = 34.dp,
+                        iconSize = 16.dp,
+                        inactiveTint = MutedSlate,
+                        containerColor = CarbonElevated,
+                        modifier = Modifier.testTag("settings_check_updates_button")
+                    )
+                }
             }
 
             if (updateInfo.isUpdateAvailable && updateInfo.releaseNotes.isNotBlank()) {
@@ -359,11 +390,13 @@ fun AppUpdateCheckerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (updateInfo.isUpdateAvailable) {
+                    val downloadTargetUrl = updateInfo.apkDownloadUrl.ifBlank { updateInfo.releaseUrl }
+                    val ctaLabel = if (updateInfo.apkDownloadUrl.isNotBlank()) "Download APK" else "Get Update"
                     Button(
                         onClick = {
                             runCatching {
                                 context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releaseUrl))
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(downloadTargetUrl))
                                 )
                             }
                         },
@@ -378,39 +411,49 @@ fun AppUpdateCheckerCard(
                             .testTag("settings_open_release_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            imageVector = Icons.Outlined.Download,
                             contentDescription = null,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Get Update",
+                            text = ctaLabel,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
                 } else {
-                    Surface(
-                        color = CarbonElevated,
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !updateInfo.isChecking,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(0.6.dp, SubtleBorder.copy(alpha = 0.65f))
+                        border = BorderStroke(0.75.dp, SubtleBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CarbonElevated,
+                            contentColor = AlabasterWhite
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 38.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "v${updateInfo.currentVersionName}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = AlabasterWhite,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            text = if (updateInfo.isChecking) "Checking..." else "Check Updates",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
                 }
 
+                val secondaryUrl = if (updateInfo.isUpdateAvailable) updateInfo.releaseUrl else repoUrl
+                val secondaryLabel = if (updateInfo.isUpdateAvailable) "Release Page" else "GitHub Repo"
                 OutlinedButton(
                     onClick = {
                         runCatching {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl))
+                                Intent(Intent.ACTION_VIEW, Uri.parse(secondaryUrl))
                             )
                         }
                     },
@@ -432,7 +475,7 @@ fun AppUpdateCheckerCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "GitHub Repo",
+                        text = secondaryLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }

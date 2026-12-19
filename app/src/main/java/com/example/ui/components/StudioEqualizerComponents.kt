@@ -90,8 +90,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.AppThemeState
 import com.example.data.model.AppUpdateInfo
 import com.example.data.model.AudioQualitySettings
+import com.example.data.model.BluetoothBehaviorSettings
 import com.example.data.model.EqualizerBand
 import com.example.data.model.EqualizerState
+import com.example.data.model.ScrobbleSettings
 import com.example.data.model.StorageBreakdownData
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.StudioThemePreset
@@ -137,6 +139,14 @@ fun StudioEqualizerConsole(
     onSetSponsorBlockEnabled: (Boolean) -> Unit = {},
     onExportLibraryBackup: (Uri) -> Unit = {},
     onImportLibraryBackup: (Uri) -> Unit = {},
+    bluetoothSettings: BluetoothBehaviorSettings = BluetoothBehaviorSettings(),
+    onSetAutoResumeOnBluetooth: (Boolean) -> Unit = {},
+    onSetAutoDrivingModeOnBluetooth: (Boolean) -> Unit = {},
+    scrobbleSettings: ScrobbleSettings = ScrobbleSettings(),
+    pendingScrobbleCount: Int = 0,
+    onSaveScrobbleSettings: (ScrobbleSettings) -> Unit = {},
+    onSignInLastFm: (String, String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    onFlushPendingScrobbles: () -> Unit = {},
     themeState: AppThemeState = AppThemeState(),
     onSelectThemePreset: (StudioThemePreset) -> Unit = {},
     onSetAmoledPureBlack: (Boolean) -> Unit = {},
@@ -570,70 +580,25 @@ fun StudioEqualizerConsole(
                 }
             }
 
-            // 3.5 Driving / Car Mode Launcher Card
+            // 3.5 Car, Android Auto & Bluetooth Card
             item(key = "studio_driving_mode_card") {
-                Surface(
-                    color = CarbonSurface,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(0.75.dp, SubtleBorder.copy(alpha = 0.75f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable(onClick = onOpenDrivingMode)
-                        .testTag("settings_driving_mode_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 15.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CyberCyan.copy(alpha = 0.14f))
-                                    .border(0.75.dp, CyberCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DirectionsCar,
-                                    contentDescription = null,
-                                    tint = CyberCyan,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "Driving Mode",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = AlabasterWhite
-                                )
-                                Text(
-                                    text = "Large buttons & voice search for the road",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MutedSlate,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = "Launch Driving Mode",
-                            tint = CyberCyan
-                        )
-                    }
-                }
+                BluetoothAndCarCard(
+                    settings = bluetoothSettings,
+                    onSetAutoResume = onSetAutoResumeOnBluetooth,
+                    onSetAutoDrivingMode = onSetAutoDrivingModeOnBluetooth,
+                    onOpenDrivingMode = onOpenDrivingMode
+                )
+            }
+
+            // 3.6 ListenBrainz & Last.fm Scrobbling Card
+            item(key = "studio_scrobbling_card") {
+                ScrobblingSettingsCard(
+                    scrobbleSettings = scrobbleSettings,
+                    pendingScrobbleCount = pendingScrobbleCount,
+                    onSaveScrobbleSettings = onSaveScrobbleSettings,
+                    onSignInLastFm = onSignInLastFm,
+                    onFlushPendingScrobbles = onFlushPendingScrobbles
+                )
             }
 
             // 4. Personalize Music Taste Card (Re-open 2-step Genre & Artist Editor anytime)

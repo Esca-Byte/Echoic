@@ -1,23 +1,30 @@
 package com.example
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.EchoicLibraryBackup
 import com.example.data.local.LibraryBackupManager
+import com.example.data.local.LocalAudioScanner
 import com.example.data.local.MusicDatabase
 import com.example.data.local.PersistedAudioSettings
 import com.example.data.local.PlaybackSessionStore
 import com.example.data.model.AudioQualitySettings
+import com.example.data.model.BluetoothBehaviorSettings
 import com.example.data.model.EqualizerState
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.PlaylistItem
 import com.example.data.model.RelatedArtistItem
+import com.example.data.model.ScrobbleSettings
 import com.example.data.model.SongItem
 import com.example.data.model.StreamingQualityMode
 import com.example.data.remote.AppleMusicExtractor
 import com.example.data.remote.GitHubUpdateChecker
+import com.example.data.remote.ScrobbleManager
+import com.example.data.remote.SoundCloudExtractor
 import com.example.data.remote.SponsorBlockClient
 import com.example.data.repository.MusicRepository
 import com.example.service.PlaybackService
@@ -174,8 +181,50 @@ class PlaybackRegressionTest {
         assertTrue(GitHubUpdateChecker.isVersionNewer("v1.1.0", "1.0"))
         assertTrue(GitHubUpdateChecker.isVersionNewer("v2.0", "1.9.9"))
         assertTrue(GitHubUpdateChecker.isVersionNewer("1.0.1", "1.0"))
+        assertTrue(GitHubUpdateChecker.isVersionNewer("@1.5", "1.4.0"))
         assertFalse(GitHubUpdateChecker.isVersionNewer("v1.0.0", "1.0"))
+        assertFalse(GitHubUpdateChecker.isVersionNewer("@1.4", "1.4.0"))
         assertFalse(GitHubUpdateChecker.isVersionNewer("v0.9.5", "1.0"))
+
+        assertEquals("1.4.0", GitHubUpdateChecker.resolveCanonicalRemoteVersion("@1.4", "Echoic 1.4.0"))
+        assertEquals("1.5", GitHubUpdateChecker.resolveCanonicalRemoteVersion("@1.5", "Echoic Music"))
+
+        val sampleReleaseJson = """
+            {
+              "tag_name": "@1.5",
+              "name": "Echoic 1.5.0",
+              "body": "## What's New\n- SoundCloud support\n- Local audio playback",
+              "html_url": "https://github.com/Esca-Byte/Echoic/releases/tag/%401.5",
+              "assets": [
+                {
+                  "name": "Echoic-1.5.0.apk",
+                  "size": 24600000,
+                  "browser_download_url": "https://github.com/Esca-Byte/Echoic/releases/download/%401.5/Echoic-1.5.0.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = GitHubUpdateChecker.parseReleaseJson(sampleReleaseJson, "1.4.0")
+        assertTrue(parsed?.isUpdateAvailable == true)
+        assertEquals("v1.5.0", parsed?.latestVersionTag)
+        assertEquals(
+            "https://github.com/Esca-Byte/Echoic/releases/download/%401.5/Echoic-1.5.0.apk",
+            parsed?.apkDownloadUrl
+        )
+        assertEquals(24_600_000L, parsed?.apkSizeBytes)
+
+        // Same version (@1.4 vs installed 1.4.0) reports up to date
+        val sameVersionJson = """
+            {
+              "tag_name": "@1.4",
+              "name": "Echoic 1.4.0",
+              "html_url": "https://github.com/Esca-Byte/Echoic/releases/tag/%401.4",
+              "assets": []
+            }
+        """.trimIndent()
+        val upToDate = GitHubUpdateChecker.parseReleaseJson(sameVersionJson, "1.4.0")
+        assertFalse(upToDate?.isUpdateAvailable == true)
+        assertEquals("v1.4.0", upToDate?.latestVersionTag)
     }
 
     @Test
@@ -288,5 +337,157 @@ class PlaybackRegressionTest {
         assertEquals(1, parsedM3u.preloadedTracks.size)
         assertEquals("Kun Faya Kun", parsedM3u.preloadedTracks.first().title)
         assertEquals("A.R. Rahman", parsedM3u.preloadedTracks.first().artist)
+    }
+
+    @Test
+    fun scrobbleManager_validatesThresholdPayloadSignatureAndPersistence() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+
+        // Threshold rules: tracks < 30s never scrobble; otherwise >= 50% or >= 4min
+        assertFalse(ScrobbleManager.isEligibleForScrobble(20_000L, 25_000L))
+        assertFalse(ScrobbleManager.isEligibleForScrobble(80_000L, 200_000L))
+        assertTrue(ScrobbleManager.isEligibleForScrobble(100_000L, 200_000L))
+        assertTrue(ScrobbleManager.isEligibleForScrobble(240_000L, 600_000L))
+
+        val payload = ScrobbleManager.buildListenBrainzPayload(
+            listenType = "single",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up, We're Dreaming",
+            durationSec = 243L,
+            listenedAtSec = 1_700_000_000L
+        )
+        assertTrue(payload.contains("\"listen_type\":\"single\""))
+        assertTrue(payload.contains("\"track_name\":\"Midnight City\""))
+        assertTrue(payload.contains("\"listened_at\":1700000000"))
+
+        val sig1 = ScrobbleManager.computeLastFmSignature(
+            mapOf("method" to "track.scrobble", "artist" to "M83", "track" to "Midnight City"),
+            "secret123"
+        )
+        val sig2 = ScrobbleManager.computeLastFmSignature(
+            mapOf("track" to "Midnight City", "artist" to "M83", "method" to "track.scrobble"),
+            "secret123"
+        )
+        assertEquals(32, sig1.length)
+        assertEquals(sig1, sig2)
+
+        val settings = ScrobbleSettings(
+            listenBrainzEnabled = true,
+            listenBrainzToken = "lb-token-test",
+            lastFmEnabled = true,
+            lastFmApiKey = "k",
+            lastFmApiSecret = "s",
+            lastFmSessionKey = "sk",
+            lastFmUsername = "esca"
+        )
+        ScrobbleManager.saveSettings(app, settings)
+        assertEquals(settings, ScrobbleManager.loadSettings(app))
+
+        val bt = BluetoothBehaviorSettings(autoResumeOnConnect = true, autoDrivingModeOnConnect = true)
+        PlaybackSessionStore.saveBluetoothBehaviorSettings(app, bt)
+        assertEquals(bt, PlaybackSessionStore.loadBluetoothBehaviorSettings(app))
+    }
+
+    @Test
+    fun soundCloudExtractor_classifiesUrlsExtractsClientIdAndParsesCatalog() {
+        assertTrue(SoundCloudExtractor.isSoundCloudUrl("https://soundcloud.com/lofi-girl/sets/lofi-beats"))
+        assertTrue(SoundCloudExtractor.isSoundCloudPlaylistUrl("https://soundcloud.com/lofi-girl/sets/lofi-beats"))
+        assertFalse(SoundCloudExtractor.isSoundCloudTrackUrl("https://soundcloud.com/lofi-girl/sets/lofi-beats"))
+        assertTrue(SoundCloudExtractor.isSoundCloudTrackUrl("https://soundcloud.com/indie-artist/night-drive"))
+        assertFalse(SoundCloudExtractor.isSoundCloudTrackUrl("https://soundcloud.com/discover"))
+
+        assertEquals(
+            "https://i1.sndcdn.com/artworks-001-t500x500.jpg",
+            SoundCloudExtractor.normalizeArtworkUrl("https://i1.sndcdn.com/artworks-001-large.jpg")
+        )
+        assertEquals(
+            "aBcDeFgHiJkLmNoPqRsTuVwXyZ1234",
+            SoundCloudExtractor.extractClientIdFromScript("""window.__cfg={client_id:"aBcDeFgHiJkLmNoPqRsTuVwXyZ1234"}""")
+        )
+
+        val searchJson = """
+            {
+              "collection": [
+                {
+                  "id": 987654321,
+                  "title": "Neon Horizon",
+                  "duration": 215000,
+                  "full_duration": 215000,
+                  "policy": "ALLOW",
+                  "genre": "Synthwave",
+                  "artwork_url": "https://i1.sndcdn.com/artworks-abc-large.jpg",
+                  "user": { "username": "RetroWave" },
+                  "media": {
+                    "transcodings": [
+                      {
+                        "url": "https://api-v2.soundcloud.com/media/sc:tracks:987654321/stream/progressive",
+                        "snipped": false,
+                        "format": { "protocol": "progressive", "mime_type": "audio/mpeg" }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedTracks = SoundCloudExtractor.parseSearchTracksJson(searchJson)
+        assertEquals(1, parsedTracks.size)
+        assertEquals("sc_trk_987654321", parsedTracks[0].id)
+        assertEquals("Neon Horizon", parsedTracks[0].title)
+        assertEquals("RetroWave", parsedTracks[0].artist)
+        assertEquals("SoundCloud", parsedTracks[0].moodCategory)
+        assertEquals("https://i1.sndcdn.com/artworks-abc-t500x500.jpg", parsedTracks[0].artworkUrl)
+
+        val playlistJson = """
+            {
+              "id": 554433,
+              "kind": "playlist",
+              "title": "Late Night Lo-Fi",
+              "track_count": 1,
+              "permalink_url": "https://soundcloud.com/lofi/sets/late-night-lofi",
+              "user": { "username": "LoFiStation" },
+              "tracks": [
+                {
+                  "id": 112233,
+                  "title": "Rain On Glass",
+                  "duration": 180000,
+                  "user": { "username": "CloudBeats" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedPlaylist = SoundCloudExtractor.parsePlaylistResolveJson(
+            rawJson = playlistJson,
+            sourceUrl = "https://soundcloud.com/lofi/sets/late-night-lofi"
+        )
+        assertEquals("imported_sc_554433", parsedPlaylist?.id)
+        assertEquals("Late Night Lo-Fi", parsedPlaylist?.title)
+        assertEquals("SoundCloud", parsedPlaylist?.sourcePlatform)
+        assertEquals(1, parsedPlaylist?.preloadedTracks?.size)
+        assertEquals("Rain On Glass", parsedPlaylist?.preloadedTracks?.first()?.title)
+    }
+
+    @Test
+    fun localAudioScanner_handlesPermissionsAndMetadataNormalization() {
+        assertEquals(
+            Manifest.permission.READ_MEDIA_AUDIO,
+            LocalAudioScanner.requiredAudioPermission(Build.VERSION_CODES.TIRAMISU)
+        )
+        assertEquals(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            LocalAudioScanner.requiredAudioPermission(Build.VERSION_CODES.S)
+        )
+        assertTrue(LocalAudioScanner.isLocalAudioSongId("local_audio_42"))
+        assertFalse(LocalAudioScanner.isLocalAudioSongId("saavn_42"))
+        assertEquals("Unknown Artist", LocalAudioScanner.cleanMediaStoreLabel("<unknown>", "Unknown Artist"))
+        assertEquals("Daft Punk", LocalAudioScanner.cleanMediaStoreLabel("  Daft Punk ", "Unknown Artist"))
+        assertEquals("FLAC", LocalAudioScanner.formatAudioExtensionBadge("audio/flac"))
+        assertEquals("MP3", LocalAudioScanner.formatAudioExtensionBadge("audio/mpeg"))
+
+        val repo = MusicRepository(null)
+        assertTrue(repo.isFullLengthStreamUrl("content://media/external/audio/media/42"))
+        val sharedSc = repo.classifySharedInput("https://soundcloud.com/indie/sets/chill-mix")
+        assertEquals("SoundCloud", sharedSc?.platform)
     }
 }

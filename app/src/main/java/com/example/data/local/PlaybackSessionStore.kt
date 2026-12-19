@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import com.example.data.model.AppThemeState
 import com.example.data.model.AudioQualitySettings
+import com.example.data.model.BluetoothBehaviorSettings
 import com.example.data.model.EqualizerState
 import com.example.data.model.PlayerRepeatMode
 import com.example.data.model.SongItem
@@ -53,6 +54,9 @@ object PlaybackSessionStore {
 
     private const val PINNED_PREFS = "echoic_pinned_playlists_prefs"
     private const val KEY_PINNED_IDS_JSON = "persisted_pinned_playlist_ids_json"
+
+    private const val BLUETOOTH_PREFS = "echoic_bluetooth_behavior_prefs"
+    private const val KEY_BLUETOOTH_JSON = "persisted_bluetooth_behavior_json"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -227,5 +231,26 @@ object PlaybackSessionStore {
         return runCatching {
             json.decodeFromString<List<String>>(raw)
         }.getOrDefault(emptyList()).distinct().take(3)
+    }
+
+    fun saveBluetoothBehaviorSettings(context: Context, settings: BluetoothBehaviorSettings) {
+        runCatching {
+            val encoded = json.encodeToString(settings)
+            context.applicationContext
+                .getSharedPreferences(BLUETOOTH_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_BLUETOOTH_JSON, encoded)
+                .apply()
+        }
+    }
+
+    fun loadBluetoothBehaviorSettings(context: Context): BluetoothBehaviorSettings {
+        val raw = context.applicationContext
+            .getSharedPreferences(BLUETOOTH_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_BLUETOOTH_JSON, null)
+            ?: return BluetoothBehaviorSettings()
+        return runCatching {
+            json.decodeFromString<BluetoothBehaviorSettings>(raw)
+        }.getOrDefault(BluetoothBehaviorSettings())
     }
 }
