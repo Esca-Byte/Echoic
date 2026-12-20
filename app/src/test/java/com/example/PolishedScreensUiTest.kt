@@ -32,6 +32,7 @@ import com.example.jam.JamUiState
 import com.example.jam.NearbyJamRoom
 import com.example.jam.PairedBluetoothPeer
 import com.example.ui.components.DrivingModeOverlay
+import com.example.ui.components.JamPermissionDialog
 import com.example.ui.components.JamSessionSheetContent
 import com.example.ui.components.StudioEqualizerConsole
 import com.example.ui.screens.LibraryTabScreenContent
@@ -369,6 +370,27 @@ class PolishedScreensUiTest {
         assertTrue(guestControlAllowed)
         composeRule.onNodeWithTag("jam_leave_end_button").performClick()
         assertTrue(endedJam)
+    }
+
+    @Test
+    fun jamPermissionDialog_triggersAllowAndDismissCallbacks() {
+        var allowed = false
+        var dismissed = false
+
+        composeRule.setContent {
+            EchoicTheme {
+                JamPermissionDialog(
+                    onAllow = { allowed = true },
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Allow Nearby Devices?").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_permission_dialog_allow").performClick()
+        assertTrue(allowed)
+        composeRule.onNodeWithTag("jam_permission_dialog_dismiss").performClick()
+        assertTrue(dismissed)
     }
 
     @Test

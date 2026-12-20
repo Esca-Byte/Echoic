@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,9 +49,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,11 +113,23 @@ fun JamSessionBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val requiredBtPermission = remember { BluetoothJamTransport.requiredBluetoothPermission() }
+    var showPermissionDialog by remember {
+        mutableStateOf(requiredBtPermission != null && !jamState.hasBluetoothPermission)
+    }
+
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
         onRefreshBluetoothState()
     }
+
+    LaunchedEffect(jamState.hasBluetoothPermission) {
+        if (jamState.hasBluetoothPermission) {
+            showPermissionDialog = false
+        }
+    }
+
     DisposableEffect(Unit) {
         onStartNearbyDiscovery()
         onDispose { onStopNearbyDiscovery() }
@@ -133,9 +148,8 @@ fun JamSessionBottomSheet(
             onJoinNearbyRoom = onJoinNearbyRoom,
             onJoinBluetoothHost = onJoinBluetoothHost,
             onRequestBluetoothPermission = {
-                val perm = BluetoothJamTransport.requiredBluetoothPermission()
-                if (perm != null) {
-                    btPermissionLauncher.launch(perm)
+                if (requiredBtPermission != null) {
+                    btPermissionLauncher.launch(requiredBtPermission)
                 } else {
                     onRefreshBluetoothState()
                 }
@@ -146,6 +160,76 @@ fun JamSessionBottomSheet(
             onCopyCodeFeedback = onCopyCodeFeedback
         )
     }
+
+    if (showPermissionDialog && requiredBtPermission != null) {
+        JamPermissionDialog(
+            onAllow = {
+                showPermissionDialog = false
+                btPermissionLauncher.launch(requiredBtPermission)
+            },
+            onDismiss = { showPermissionDialog = false }
+        )
+    }
+}
+
+@Composable
+internal fun JamPermissionDialog(
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CarbonSurface,
+        titleContentColor = AlabasterWhite,
+        textContentColor = MutedSlate,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Bluetooth,
+                contentDescription = null,
+                tint = ElectricMint,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "Allow Nearby Devices?",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = AlabasterWhite
+            )
+        },
+        text = {
+            Text(
+                text = "Room Jam needs Nearby Devices (Bluetooth) permission to sync phones directly in the same room — even on hostel or public Wi-Fi where routers block Wi-Fi connections. No location or personal data is collected.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MutedSlate
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onAllow,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricMint,
+                    contentColor = ThemeOnPrimary
+                ),
+                modifier = Modifier.testTag("jam_permission_dialog_allow")
+            ) {
+                Text(
+                    text = "Allow",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("jam_permission_dialog_dismiss")
+            ) {
+                Text(text = "Not Now", color = MutedSlate)
+            }
+        },
+        modifier = Modifier.testTag("jam_permission_dialog")
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -777,7 +861,7 @@ internal fun JamSessionSheetContent(
                     }
 
                     else -> {
-                        jamState.pairedBluetoothDevices.take(5).forEach { peer ->
+                        jamState.pairedBluetoothDevices.take(15).forEach { peer ->
                             Surface(
                                 onClick = { onJoinBluetoothHost(peer, nicknameInput) },
                                 color = CarbonElevated,

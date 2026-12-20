@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -330,17 +331,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         scope = viewModelScope,
         bridge = object : JamPlaybackBridge {
             override fun getPlaybackSnapshot(): JamPlaybackSnapshot {
-                val controller = mediaController
-                val livePositionMs = if (controller != null && controller.isConnected && controller.mediaItemCount > 0) {
-                    controller.currentPosition.coerceAtLeast(0L)
-                } else {
-                    _progressMs.value
-                }
-                val livePlaying = if (controller != null && controller.isConnected && controller.mediaItemCount > 0) {
-                    controller.isPlaying
-                } else {
-                    _isPlaying.value
-                }
+                val isMainThread = Looper.myLooper() == Looper.getMainLooper()
+                val controller = if (isMainThread) mediaController else null
+                val livePositionMs = runCatching {
+                    if (controller != null && controller.isConnected && controller.mediaItemCount > 0) {
+                        controller.currentPosition.coerceAtLeast(0L)
+                    } else {
+                        _progressMs.value
+                    }
+                }.getOrDefault(_progressMs.value)
+                val livePlaying = runCatching {
+                    if (controller != null && controller.isConnected && controller.mediaItemCount > 0) {
+                        controller.isPlaying
+                    } else {
+                        _isPlaying.value
+                    }
+                }.getOrDefault(_isPlaying.value)
                 return JamPlaybackSnapshot(
                     currentTrack = _currentTrack.value,
                     queue = _queue.value,
@@ -357,58 +363,79 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 positionMs: Long,
                 isPlaying: Boolean
             ) {
-                playSong(
-                    song = track,
-                    customQueue = queue,
-                    startPositionMs = positionMs,
-                    recordHistory = true
-                )
-                if (!isPlaying) {
-                    viewModelScope.launch {
-                        delay(450L)
-                        if (_currentTrack.value?.id == track.id && _isPlaying.value) {
-                            _isPlaying.value = false
-                            mediaController?.pause()
+                val exec = {
+                    playSong(
+                        song = track,
+                        customQueue = queue,
+                        startPositionMs = positionMs,
+                        recordHistory = true
+                    )
+                    if (!isPlaying) {
+                        viewModelScope.launch {
+                            delay(450L)
+                            if (_currentTrack.value?.id == track.id && _isPlaying.value) {
+                                _isPlaying.value = false
+                                runCatching { mediaController?.pause() }
+                            }
                         }
                     }
                 }
+                if (Looper.myLooper() == Looper.getMainLooper()) exec() else viewModelScope.launch(Dispatchers.Main) { exec() }
             }
 
             override fun applyRemotePlayPause(isPlaying: Boolean, positionMs: Long) {
-                val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1L))
-                _progressMs.value = clamped
-                mediaController?.seekTo(clamped)
-                _isPlaying.value = isPlaying
-                if (isPlaying) {
-                    mediaController?.play()
-                } else {
-                    mediaController?.pause()
+                val exec = {
+                    val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1L))
+                    _progressMs.value = clamped
+                    runCatching {
+                        mediaController?.seekTo(clamped)
+                        if (isPlaying) {
+                            mediaController?.play()
+                        } else {
+                            mediaController?.pause()
+                        }
+                    }
+                    _isPlaying.value = isPlaying
                 }
+                if (Looper.myLooper() == Looper.getMainLooper()) exec() else viewModelScope.launch(Dispatchers.Main) { exec() }
             }
 
             override fun applyRemoteSeek(positionMs: Long) {
-                val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1L))
-                _progressMs.value = clamped
-                updateSyncedLyricIndex(clamped)
-                mediaController?.seekTo(clamped)
+                val exec = {
+                    val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1L))
+                    _progressMs.value = clamped
+                    updateSyncedLyricIndex(clamped)
+                    runCatching { mediaController?.seekTo(clamped) }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) exec() else viewModelScope.launch(Dispatchers.Main) { exec() }
             }
 
             override fun applyRemoteDriftSpeed(speed: Float) {
-                val clamped = speed.coerceIn(0.85f, 1.25f)
-                mediaController?.let { controller ->
-                    if (controller.isConnected) {
-                        controller.setPlaybackParameters(PlaybackParameters(clamped, _playbackPitch.value))
+                val exec = {
+                    val clamped = speed.coerceIn(0.85f, 1.25f)
+                    runCatching {
+                        mediaController?.let { controller ->
+                            if (controller.isConnected) {
+                                controller.setPlaybackParameters(PlaybackParameters(clamped, _playbackPitch.value))
+                            }
+                        }
                     }
                 }
+                if (Looper.myLooper() == Looper.getMainLooper()) exec() else viewModelScope.launch(Dispatchers.Main) { exec() }
             }
 
             override fun applyRemoteQueueAdd(song: SongItem, addedBy: String) {
-                addToQueue(song)
-                showStatusMessage("$addedBy added \"${song.title}\" to Jam queue")
+                val exec = {
+                    addToQueue(song)
+                    showStatusMessage("$addedBy added \"${song.title}\" to Jam queue")
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) exec() else viewModelScope.launch(Dispatchers.Main) { exec() }
             }
 
             override fun onJamToast(message: String) {
-                showStatusMessage(message)
+                viewModelScope.launch(Dispatchers.Main.immediate) {
+                    showStatusMessage(message)
+                }
             }
         }
     )

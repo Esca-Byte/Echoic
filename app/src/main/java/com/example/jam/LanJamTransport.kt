@@ -343,7 +343,6 @@ class LanJamTransport(
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             runCatching {
-                var callbackRef: NsdManager.ServiceInfoCallback? = null
                 val cb = object : NsdManager.ServiceInfoCallback {
                     override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) = Unit
 
@@ -354,13 +353,12 @@ class LanJamTransport(
                             ?: resolved.hostAddresses.firstOrNull()?.hostAddress
                             ?: return
                         publishResolvedRoom(resolved.serviceName.orEmpty(), ipv4, resolved.port, onRoomsUpdated)
-                        callbackRef?.let { ref -> runCatching { mgr.unregisterServiceInfoCallback(ref) } }
+                        runCatching { mgr.unregisterServiceInfoCallback(this) }
                     }
 
                     override fun onServiceLost() = Unit
                     override fun onServiceInfoCallbackUnregistered() = Unit
                 }
-                callbackRef = cb
                 mgr.registerServiceInfoCallback(serviceInfo, nsdCallbackExecutor, cb)
             }
             return

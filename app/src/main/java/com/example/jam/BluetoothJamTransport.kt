@@ -3,6 +3,7 @@ package com.example.jam
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothServerSocket
@@ -92,9 +93,14 @@ class BluetoothJamTransport(
                     val addr = device.address?.trim().orEmpty()
                     if (addr.isBlank()) return@mapNotNull null
                     val label = device.name?.trim().orEmpty().ifBlank { addr }
-                    PairedBluetoothPeer(name = label, address = addr)
+                    val isPhone = runCatching {
+                        device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.PHONE
+                    }.getOrDefault(false)
+                    isPhone to PairedBluetoothPeer(name = label, address = addr)
                 }
-                .sortedBy { it.name.lowercase() }
+                .sortedWith(compareByDescending<Pair<Boolean, PairedBluetoothPeer>> { it.first }
+                    .thenBy { it.second.name.lowercase() })
+                .map { it.second }
         }.getOrDefault(emptyList())
     }
 
@@ -253,9 +259,9 @@ class BluetoothJamTransport(
         onClientDisconnected: (clientId: String) -> Unit
     ) {
         val clientId = "bt_${System.nanoTime().toString(36)}"
-        val client = BtClient(clientId, socket, socket.outputStream)
-        hostClients[clientId] = client
         try {
+            val client = BtClient(clientId, socket, socket.outputStream)
+            hostClients[clientId] = client
             val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
             while (true) {
                 val line = reader.readLine() ?: break

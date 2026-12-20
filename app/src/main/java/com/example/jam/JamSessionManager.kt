@@ -80,8 +80,11 @@ class JamSessionManager(
     private val clientIdToPeerId = ConcurrentHashMap<String, String>()
 
     // Guest NTP clock calibration samples: Pair(offsetMs, rttMs)
+    private val clockLock = Any()
     private val clockSamples = ArrayDeque<Pair<Long, Long>>()
+    @Volatile
     private var bestClockOffsetMs: Long = 0L
+    @Volatile
     private var bestRttMs: Long = 0L
 
     private data class RemoteSyncAnchor(
@@ -236,7 +239,9 @@ class JamSessionManager(
                 )
             }
             startHostHeartbeat()
-            bridge.onJamToast("Room Jam live · ${JamProtocolUtils.formatRoomCodeForDisplay(roomCode)}")
+            scope.launch(Dispatchers.Main.immediate) {
+                bridge.onJamToast("Room Jam live · ${JamProtocolUtils.formatRoomCodeForDisplay(roomCode)}")
+            }
         }
     }
 
@@ -384,9 +389,11 @@ class JamSessionManager(
     }
 
     private fun resetGuestSyncState() {
-        clockSamples.clear()
-        bestClockOffsetMs = 0L
-        bestRttMs = 0L
+        synchronized(clockLock) {
+            clockSamples.clear()
+            bestClockOffsetMs = 0L
+            bestRttMs = 0L
+        }
         lastRemoteAnchor = null
         pendingPostBufferSnapTrackId = null
     }
@@ -428,7 +435,9 @@ class JamSessionManager(
         driftMonitorJob = null
         if (isSpeedNudgeActive) {
             isSpeedNudgeActive = false
-            bridge.applyRemoteDriftSpeed(1.0f)
+            scope.launch(Dispatchers.Main.immediate) {
+                bridge.applyRemoteDriftSpeed(1.0f)
+            }
         }
         lanTransport.stopSession()
         btTransport.stopSession()
@@ -537,7 +546,7 @@ class JamSessionManager(
 
     private fun startHostHeartbeat() {
         heartbeatJob?.cancel()
-        heartbeatJob = scope.launch(Dispatchers.IO) {
+        heartbeatJob = scope.launch(Dispatchers.Main) {
             while (isActive && _uiState.value.role == JamRole.HOST) {
                 delay(3_000L)
                 publishHostStateSync()
@@ -663,33 +672,35 @@ class JamSessionManager(
     }
 
     private fun publishHostStateSync(overridePositionMs: Long? = null) {
-        val state = _uiState.value
-        if (state.role != JamRole.HOST || state.roomCode.isBlank()) return
-        val snap = bridge.getPlaybackSnapshot()
-        val peerList = hostPeers.values.sortedByDescending { it.isHost }
-        _uiState.update { it.copy(peers = peerList) }
+        scope.launch(Dispatchers.Main.immediate) {
+            val state = _uiState.value
+            if (state.role != JamRole.HOST || state.roomCode.isBlank()) return@launch
+            val snap = bridge.getPlaybackSnapshot()
+            val peerList = hostPeers.values.sortedByDescending { it.isHost }
+            _uiState.update { it.copy(peers = peerList) }
 
-        // Keep direct CDN streamUrls (JioSaavn/SoundCloud) so guests skip redundant URL resolution,
-        // while stripping IP-bound googlevideo or local file/content URIs so guests resolve cleanly.
-        val shareableTrack = snap.currentTrack?.let { sanitizeTrackForShare(it) }
-        val shareableQueue = snap.queue.take(25).map { sanitizeTrackForShare(it) }
+            // Keep direct CDN streamUrls (JioSaavn/SoundCloud) so guests skip redundant URL resolution,
+            // while stripping IP-bound googlevideo or local file/content URIs so guests resolve cleanly.
+            val shareableTrack = snap.currentTrack?.let { sanitizeTrackForShare(it) }
+            val shareableQueue = snap.queue.take(25).map { sanitizeTrackForShare(it) }
 
-        val msg = JamWireMessage(
-            type = "STATE_SYNC",
-            roomCode = state.roomCode,
-            senderId = localPeerId,
-            senderName = state.displayName,
-            seq = messageSeq.incrementAndGet(),
-            sentAtMs = System.currentTimeMillis(),
-            track = shareableTrack,
-            queue = shareableQueue,
-            isPlaying = snap.isPlaying,
-            anchorPositionMs = (overridePositionMs ?: snap.positionMs).coerceAtLeast(0L),
-            playbackSpeed = snap.playbackSpeed,
-            allowGuestPlaybackControl = state.allowGuestPlaybackControl,
-            peers = peerList
-        )
-        sendRawWire(msg)
+            val msg = JamWireMessage(
+                type = "STATE_SYNC",
+                roomCode = state.roomCode,
+                senderId = localPeerId,
+                senderName = state.displayName,
+                seq = messageSeq.incrementAndGet(),
+                sentAtMs = System.currentTimeMillis(),
+                track = shareableTrack,
+                queue = shareableQueue,
+                isPlaying = snap.isPlaying,
+                anchorPositionMs = (overridePositionMs ?: snap.positionMs).coerceAtLeast(0L),
+                playbackSpeed = snap.playbackSpeed,
+                allowGuestPlaybackControl = state.allowGuestPlaybackControl,
+                peers = peerList
+            )
+            sendRawWire(msg)
+        }
     }
 
     private fun sanitizeTrackForShare(song: SongItem): SongItem {
@@ -745,7 +756,9 @@ class JamSessionManager(
                 }
                 publishHostStateSync()
                 val viaLabel = if (viaBluetooth) " via Bluetooth" else ""
-                bridge.onJamToast("${msg.senderName.ifBlank { "A phone" }} joined Room Jam$viaLabel")
+                scope.launch(Dispatchers.Main.immediate) {
+                    bridge.onJamToast("${msg.senderName.ifBlank { "A phone" }} joined Room Jam$viaLabel")
+                }
             }
 
             "PING" -> {
@@ -825,15 +838,18 @@ class JamSessionManager(
                     hostT2Ms = msg.hostT2Ms,
                     clientT3Ms = t3
                 )
-                clockSamples.addLast(offset to rtt)
-                while (clockSamples.size > 8) clockSamples.removeFirst()
-                val best = clockSamples.minByOrNull { it.second } ?: (offset to rtt)
-                bestClockOffsetMs = best.first
-                bestRttMs = best.second
+                val (bestOffset, bestRtt) = synchronized(clockLock) {
+                    clockSamples.addLast(offset to rtt)
+                    while (clockSamples.size > 8) clockSamples.removeFirst()
+                    val best = clockSamples.minByOrNull { it.second } ?: (offset to rtt)
+                    bestClockOffsetMs = best.first
+                    bestRttMs = best.second
+                    best
+                }
                 _uiState.update {
                     it.copy(
-                        clockOffsetMs = bestClockOffsetMs,
-                        estimatedRttMs = bestRttMs
+                        clockOffsetMs = bestOffset,
+                        estimatedRttMs = bestRtt
                     )
                 }
             }
@@ -921,10 +937,14 @@ class JamSessionManager(
 
     private fun handleUnexpectedGuestDisconnect(reason: String?) {
         heartbeatJob?.cancel()
+        heartbeatJob = null
         driftMonitorJob?.cancel()
+        driftMonitorJob = null
         if (isSpeedNudgeActive) {
             isSpeedNudgeActive = false
-            bridge.applyRemoteDriftSpeed(1.0f)
+            scope.launch(Dispatchers.Main.immediate) {
+                bridge.applyRemoteDriftSpeed(1.0f)
+            }
         }
         _uiState.update {
             it.copy(
