@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Echoic App Logo" width="120" height="120" />
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Echoic App Logo" width="124" height="124" />
   <h1>Echoic</h1>
-  <p><strong>Free, open-source, ad-free Android music player with multi-phone Room Jam sync, SoundCloud &amp; local audio support, synced lyrics, Android Auto, and a 5-band equalizer.</strong></p>
+  <p><strong>Ultra-lightweight (~4 MB), ad-free, open-source Android music player with multi-phone Room Jam sync, SoundCloud &amp; local audio, Android Auto, and a 5-band studio equalizer.</strong></p>
 
   <p>
     <a href="https://github.com/Esca-Byte/Echoic/releases/latest">
@@ -11,15 +11,20 @@
       <img src="https://img.shields.io/github/downloads/Esca-Byte/Echoic/total?label=Downloads&style=for-the-badge&color=2BC5B4" alt="Downloads" />
     </a>
     <a href="LICENSE">
-      <img src="https://img.shields.io/license/Esca-Byte/Echoic?style=for-the-badge&color=A855F7" alt="License" />
+      <img src="https://img.shields.io/github/license/Esca-Byte/Echoic?style=for-the-badge&color=A855F7" alt="License" />
     </a>
     <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0+" />
+    <img src="https://img.shields.io/badge/APK-~4.2%20MB-00B0FF?style=for-the-badge" alt="Compact Release APK" />
   </p>
 
   <p>
-    <a href="https://github.com/Esca-Byte/Echoic/releases/latest"><strong>Download Latest APK</strong></a>
+    <a href="https://github.com/Esca-Byte/Echoic/releases/latest"><strong>Download Latest Signed APK</strong></a>
     &nbsp;&middot;&nbsp;
-    <a href="https://github.com/Esca-Byte/Echoic/issues/new/choose">Report Bug / Request Feature</a>
+    <a href="#features">Features</a>
+    &nbsp;&middot;&nbsp;
+    <a href="#installation">Install Guide</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/Esca-Byte/Echoic/issues/new/choose">Report Bug</a>
     &nbsp;&middot;&nbsp;
     <a href="CONTRIBUTING.md">Contribute</a>
   </p>
@@ -27,7 +32,21 @@
 
 ---
 
-**Echoic** is an open-source, 100% client-side Android music player built with Jetpack Compose, Material 3, and Media3 ExoPlayer. Stream ad-free full-length tracks, play local FLAC/MP3 files, sync multiple phones in the same room with **Room Jam**, scrobble to ListenBrainz or Last.fm, and enjoy full Android Auto & Driving Mode support — with zero servers, zero accounts, and zero trackers.
+## Why Echoic?
+
+Most music streaming apps weigh **100+ MB**, require accounts, run background trackers, and gate basic features like offline playback or synced listening behind subscriptions.
+
+**Echoic** is a 100% client-side, native Kotlin + Jetpack Compose music player optimized with R8 down to **~4.2 MB** — zero ads, zero servers, zero logins, and packed with power-user audio features:
+
+| Highlight | What You Get |
+|---|---|
+| **Zero-Bloat Native Build** | ~4.2 MB R8-optimized signed release APK, 120 Hz smooth Compose UI, no WebView shells or ad SDKs. |
+| **Room Jam (Multi-Speaker Sync)** | Sync multiple phones in the same room over **Wi-Fi / Hotspot** or **Bluetooth Direct** (bypasses hostel/public Wi-Fi blocks) with sub-25 ms beat lock. |
+| **Multi-Source + Local Audio** | Stream from JioSaavn, YouTube Music, Deezer &amp; **SoundCloud**, plus play your phone's local **MP3 / FLAC / M4A / OGG** library. |
+| **Import Anything** | 1-tap public playlist &amp; track import from **Spotify**, **Apple Music**, **SoundCloud**, **YouTube Music**, **Amazon Music**, **JioSaavn**, and **Deezer**. |
+| **Built for Driving &amp; Systems** | Native **Android Auto**, high-contrast **Driving Mode**, **Bluetooth Auto-Resume**, Quick Settings Tile, and Home Widget. |
+
+---
 
 ## Screenshots
 
@@ -70,67 +89,78 @@
   </table>
 </div>
 
+---
+
 ## Features
 
-### Room Jam (Multi-Phone Speaker Sync)
-* **Local Wi-Fi / Hotspot LAN P2P**: Turn multiple phones in the same room into one synchronized sound system with 1-tap nearby auto-discovery (mDNS/NSD), QR codes, and `echoic://jam/...` invite links.
-* **Bluetooth Direct RFCOMM Sync**: Syncs phones directly over Bluetooth (~15–35 ms RTT) to bypass hostel, college, or public Wi-Fi router isolation while each phone streams audio normally.
-* **Sub-25 ms Beat Lock**: Live ExoPlayer hardware clock sync, 6-sample NTP calibration, instant post-buffer snap, proportional micro-PLL drift correction, and a per-device **Speaker Sync Fine-Tune** (`-250 ms` to `+250 ms`).
-* **Collaborative Room Queue**: Host controls playback by default (with a live toggle to allow guest playback control), while everyone in the room can add songs to the shared queue.
+### Room Jam (In-Room Multi-Speaker Sync)
+* **Local Wi-Fi / Hotspot LAN P2P**: Embedded peer-to-peer WebSocket sync with 1-tap nearby auto-discovery (Android NSD/mDNS), on-device QR codes, and `echoic://jam/...` deep links.
+* **Bluetooth Direct RFCOMM**: Syncs phones directly over Bluetooth (~15–35 ms RTT) so Room Jam still works on hostel, college, or public Wi-Fi routers with AP Client Isolation while every phone streams music normally.
+* **Sub-25 ms PLL Beat Lock**: Reads Media3's live hardware audio clock, calibrates clocks with a 6-sample NTP burst, snaps immediately after buffering, and runs a smooth proportional speed PLL plus a `-250 ms` to `+250 ms` **Speaker Sync Fine-Tune** slider.
+* **Collaborative Room Queue**: Host controls playback by default (with a live toggle to allow guest playback control), while every connected phone can add songs to the room queue.
 
-### Playback, Audio & SponsorBlock
-* **Zero-Ad Full-Length Streaming**: Background playback powered by AndroidX Media3 (`MediaLibraryService` + ExoPlayer) with lockscreen, Bluetooth, and smartwatch controls.
-* **SponsorBlock Auto-Skip**: Automatically skips non-music intros, outros, and off-topic segments on YouTube tracks (toggleable in Settings).
-* **5-Band Equalizer & Bass Boost**: Live frequency curve, vertical faders, built-in sound presets, and adjustable Bass Boost.
-* **Loudness Normalization**: Keeps quiet acoustic songs and loud masters consistent using Android `DynamicsProcessing` (with `LoudnessEnhancer` fallback on Android 8.0–8.1).
-* **Crossfade, Gapless, Speed & Pitch**: 0–12 second crossfade transitions, gapless playback, independent speed (`0.5x–2.0x`) & pitch (`0.75x–1.5x`), Sleep Timer, and Auto / High (320 kbps) / Data Saver (96 kbps) modes.
+### Studio Audio & Playback
+* **Media3 ExoPlayer Engine**: Full-length background streaming with LRU disk caching, lockscreen controls, and smartwatch/Bluetooth media buttons.
+* **5-Band Equalizer &amp; Bass Boost**: Interactive frequency graph, vertical faders, 7 acoustic presets, and hardware Bass Boost.
+* **Loudness Normalization**: Keeps quiet acoustic tracks and loud masters level via Android `DynamicsProcessing` (with `LoudnessEnhancer` fallback on Android 8.0–8.1).
+* **SponsorBlock Auto-Skip**: Automatically skips non-music intros, outros, and off-topic segments on YouTube tracks.
+* **Crossfade, Gapless, Speed &amp; Pitch**: 0–12 s crossfade, gapless playback, independent speed (`0.5x–2.0x`) and pitch (`0.75x–1.5x`), Sleep Timer with fade-out, and Auto / High (320 kbps) / Data Saver (96 kbps) modes.
 
-### Multi-Platform Discovery, Imports & Local Audio
-* **Multi-Source Search & SoundCloud**: Search across JioSaavn, YouTube Music, Deezer, and **SoundCloud** (live client-side search, direct streaming, and playlist import) plus zero-permission Voice Search.
-* **1-Tap Playlist & Track Import**: Import public playlists or songs from **Apple Music**, **Spotify**, **SoundCloud**, **YouTube Music**, **Amazon Music**, **JioSaavn**, and **Deezer** — or share links directly into Echoic.
-* **On-Device Local Audio**: Scan and play `MP3`, `FLAC`, `M4A`, `OGG`, and `WAV` files stored on your phone via Android `MediaStore` right from the **Downloads → On Device** tab.
-* **Offline Downloads & Backup/Restore**: Save tracks or entire playlists for offline listening, and export/import your library as **JSON** backups or standard **M3U/M3U8** playlists.
+### Discovery, Imports & Offline Library
+* **Multi-Source Search + SoundCloud**: Live search across JioSaavn, YouTube Music, Deezer, and **SoundCloud** (direct progressive streaming &amp; playlist import) plus zero-permission Voice Search.
+* **Universal Link Import**: Paste or share public links from **Apple Music**, **Spotify**, **SoundCloud**, **YouTube Music**, **Amazon Music**, **JioSaavn**, and **Deezer**.
+* **On-Device Local Audio**: Plays local `MP3`, `FLAC`, `M4A`, `OGG`, and `WAV` tracks via Scoped Storage `MediaStore` in **Downloads → On Device**.
+* **Offline Vault &amp; Portable Backups**: Download tracks or entire playlists for offline listening, and export/restore your library as **JSON** or standard **M3U/M3U8** files.
 
-### Car, System Integration & Scrobbling
-* **Android Auto**: Native Media3 `MediaLibraryService` browse tree (`Recently Played`, `Liked Songs`, `Playlists`, `Downloads`) and car voice search.
-* **Driving Mode & Bluetooth Automation**: High-contrast, screen-awake car overlay with oversized controls & swipe-to-skip, plus optional **Auto-Resume** and **Auto Driving Mode** when Bluetooth headphones or car audio connect.
-* **Quick Settings Tile & Home Widget**: Toggle playback straight from the Android Quick Settings shade or the resizable home-screen mini-player widget.
-* **ListenBrainz & Last.fm Scrobbling**: Direct client-side scrobbling with an offline retry queue for plays when you're without internet.
-* **Synced Karaoke Lyrics & Replay**: Live time-synced lyrics with tap-to-seek, Vocal Ducking mode, shareable lyric cards, and Echoic Replay listening stats.
+### Car, Scrobbling & Polish
+* **Android Auto &amp; Driving Mode**: Native `MediaLibraryService` car browse tree (`Recently Played`, `Liked Songs`, `Playlists`, `Downloads`), car voice search, high-contrast Driving Mode overlay, and **Bluetooth Auto-Resume / Auto-Drive**.
+* **ListenBrainz &amp; Last.fm Scrobbling**: Direct client-side scrobbling with an offline retry queue.
+* **Synced Lyrics, Replay &amp; System Tiles**: Live tap-to-seek karaoke lyrics with Vocal Ducking, shareable Lyric &amp; Replay cards, Quick Settings Tile, and resizable Home-Screen Widget.
+* **Clean 7-Category Settings Hub**: Borderless Settings menu with 6 themes (*Dark*, *Warm*, *Violet*, *Ocean*, *Crimson*, *Light*), Pure Black OLED mode, dynamic artwork tinting, and a one-tap GitHub Releases APK updater.
 
-### Settings, Themes & Updates
-* **Clean Settings Hub**: Organized 7-category list (Appearance, Playback, Equalizer, Audio quality, Car and Bluetooth, Jam and scrobbling, Backup and about) with dedicated sub-screens.
-* **Themes**: Choose *Dark*, *Warm*, *Violet*, *Ocean*, *Crimson*, or *Light*, plus *Pure Black* for OLED screens and dynamic *Artwork Colors*.
-* **One-Tap GitHub Release Updater**: Checks GitHub Releases automatically and downloads the latest `.apk` directly from Settings.
+---
 
-## Privacy
+## Installation
 
-* **No ads**
-* **No accounts, servers, or paywalls required**
-* **No analytics or tracking SDKs**
+1. Open the [**Latest Release**](https://github.com/Esca-Byte/Echoic/releases/latest) page and download the signed `Echoic-*.apk` file (~4.2 MB).
+2. Open the downloaded APK on your Android 8.0+ phone and allow **Install unknown apps** if prompted.
+3. *(Upgrading from an older `debug` build?)* Uninstall the old debug APK once before installing the signed release APK — all future signed releases will update cleanly in place.
+
+> **Why is the APK only ~4 MB?**
+> Release builds are compiled with **R8 full-mode code shrinking &amp; resource optimization** (`isMinifyEnabled = true`, `isShrinkResources = true`). Every feature is included — only unused library classes, debug symbols, and redundant resources are stripped out.
+
+---
+
+## Privacy & Open Source
+
+* **No ads** — ever
+* **No accounts, subscriptions, or custom backend servers**
+* **No telemetry, analytics, or tracking SDKs**
 * **100% open source** under the [MIT License](LICENSE)
 
-## Tech Stack
+---
+
+## Tech Stack & Building From Source
 
 * **UI**: Kotlin, Jetpack Compose, Material 3
-* **Audio**: AndroidX Media3 (`ExoPlayer`, `MediaLibraryService`, `MediaSession`, `SimpleCache`), Android AudioFX (`Equalizer`, `BassBoost`, `DynamicsProcessing`, `LoudnessEnhancer`)
-* **Sync & Networking**: OkHttp, Kotlinx Serialization, Android NSD (mDNS), Bluetooth RFCOMM, ZXing Core (on-device QR)
-* **Data**: Room, Android `MediaStore`, Coil
+* **Audio**: AndroidX Media3 (`ExoPlayer`, `MediaLibraryService`, `MediaSession`, `SimpleCache`), Android AudioFX
+* **Sync &amp; Networking**: OkHttp, Kotlinx Serialization, Android NSD (mDNS), Bluetooth RFCOMM, ZXing Core (on-device QR)
+* **Storage &amp; Media**: Room, Android `MediaStore`, Coil
 * **Testing**: JUnit 4, Robolectric, Compose UI Test
 
-## Build & Test
-
-Requires Android SDK 36 and JDK 17+.
+Requires **Android SDK 36** and **JDK 17+**:
 
 ```bash
-./gradlew testDebugUnitTest
-./gradlew assembleRelease
+# Run all unit & Compose UI tests
+./gradlew :app:testDebugUnitTest
+
+# Build a signed release APK (requires keystore env vars)
+./gradlew :app:assembleRelease
 ```
 
-## Contributing
+---
 
-Contributions are welcome! Check out [CONTRIBUTING.md](CONTRIBUTING.md) to get started with pull requests, bug reports, or feature suggestions.
+## Contributing & License
 
-## License
-
-Echoic is released under the [MIT License](LICENSE).
+Pull requests, bug reports, and feature ideas are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+Released under the [MIT License](LICENSE).
