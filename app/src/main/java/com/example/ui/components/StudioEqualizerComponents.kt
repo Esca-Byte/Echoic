@@ -1,9 +1,17 @@
 package com.example.ui.components
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -36,15 +44,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
@@ -63,8 +75,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +113,8 @@ import com.example.data.model.ScrobbleSettings
 import com.example.data.model.StorageBreakdownData
 import com.example.data.model.StreamingQualityMode
 import com.example.data.model.StudioThemePreset
+import com.example.jam.JamProtocolUtils
+import com.example.jam.JamUiState
 import com.example.ui.theme.AlabasterWhite
 import com.example.ui.theme.CarbonElevated
 import com.example.ui.theme.CarbonSurface
@@ -117,8 +135,22 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private enum class SettingsCategory(
+    val title: String,
+    val tagKey: String,
+    val icon: ImageVector
+) {
+    APPEARANCE("Appearance", "appearance", Icons.Outlined.Palette),
+    PLAYBACK("Playback", "playback", Icons.Outlined.Tune),
+    EQUALIZER("Equalizer", "equalizer", Icons.Outlined.Equalizer),
+    AUDIO_QUALITY("Audio quality", "audio_quality", Icons.Outlined.GraphicEq),
+    CAR_BLUETOOTH("Car and Bluetooth", "car_bluetooth", Icons.Outlined.DirectionsCar),
+    JAM_SCROBBLING("Jam and scrobbling", "jam_scrobbling", Icons.Outlined.Group),
+    BACKUP_UPDATES("Backup and about", "backup_updates", Icons.Outlined.Info)
+}
+
 /**
- * Studio Equalizer, Acoustic Presets, Themes & Audio Quality settings console.
+ * Spotify-inspired Settings Hub with 7 clean borderless categories and dedicated sub-screens.
  */
 @Composable
 fun StudioEqualizerConsole(
@@ -147,6 +179,8 @@ fun StudioEqualizerConsole(
     onSaveScrobbleSettings: (ScrobbleSettings) -> Unit = {},
     onSignInLastFm: (String, String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, _, _ -> },
     onFlushPendingScrobbles: () -> Unit = {},
+    jamState: JamUiState = JamUiState(),
+    onOpenJam: () -> Unit = {},
     themeState: AppThemeState = AppThemeState(),
     onSelectThemePreset: (StudioThemePreset) -> Unit = {},
     onSetAmoledPureBlack: (Boolean) -> Unit = {},
@@ -176,100 +210,266 @@ fun StudioEqualizerConsole(
         )
     }
 
+    var activeCategoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeCategory = remember(activeCategoryName) {
+        activeCategoryName?.let { name -> SettingsCategory.entries.firstOrNull { it.name == name } }
+    }
+
+    BackHandler(enabled = activeCategory != null) {
+        activeCategoryName = null
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        ElectricMint.copy(alpha = 0.07f),
-                        CyberCyan.copy(alpha = 0.04f),
-                        PitchBlack
-                    ),
-                    startY = 0f,
-                    endY = 640f
-                )
-            )
+            .background(PitchBlack)
+            .padding(innerPadding)
     ) {
-        LazyColumn(
-            state = listState,
+        AnimatedContent(
+            targetState = activeCategory,
+            transitionSpec = {
+                if (targetState != null) {
+                    (slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(180)))
+                        .togetherWith(fadeOut(tween(130)))
+                } else {
+                    (slideInHorizontally(tween(200)) { -it / 5 } + fadeIn(tween(180)))
+                        .togetherWith(fadeOut(tween(130)))
+                }
+            },
+            label = "settings_hub_navigation",
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 720.dp)
                 .align(Alignment.TopCenter)
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp)
-                .testTag("settings_eq_lazy_column"),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            item(key = "settings_editorial_header") {
-                Column(
+        ) { category ->
+            if (category == null) {
+                // Clean Spotify-style Settings Hub List
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_editorial_header"),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                        .fillMaxSize()
+                        .testTag("settings_eq_lazy_column"),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp)
                 ) {
-                    Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = AlabasterWhite,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Themes, audio & equalizer",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MutedSlate,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    item(key = "settings_editorial_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 10.dp)
+                                .testTag("settings_editorial_header")
+                        ) {
+                            Text(
+                                text = "Settings",
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = AlabasterWhite,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Subtle Update Available banner at top ONLY when a newer GitHub release exists
+                    if (appUpdateInfo.isUpdateAvailable) {
+                        item(key = "settings_update_banner_top") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                AppUpdateCheckerCard(
+                                    updateInfo = appUpdateInfo,
+                                    onCheckForUpdates = onCheckForUpdates
+                                )
+                            }
+                        }
+                    }
+
+                    items(
+                        items = SettingsCategory.entries,
+                        key = { "settings_hub_row_${it.tagKey}" }
+                    ) { item ->
+                        val subtitle = when (item) {
+                            SettingsCategory.APPEARANCE ->
+                                "${themeState.selectedTheme.displayName} • Pure black • Artwork tint"
+                            SettingsCategory.PLAYBACK ->
+                                "Crossfade • Gapless • Loudness • SponsorBlock"
+                            SettingsCategory.EQUALIZER -> if (equalizerState.isEnabled) {
+                                "On • ${equalizerState.activePreset} • Bass boost"
+                            } else {
+                                "5-band EQ • Presets • Bass boost"
+                            }
+                            SettingsCategory.AUDIO_QUALITY ->
+                                "${audioQualitySettings.wifiQuality.label} • Data saver"
+                            SettingsCategory.CAR_BLUETOOTH ->
+                                "Driving Mode • Auto-resume • Android Auto"
+                            SettingsCategory.JAM_SCROBBLING -> if (jamState.isActive) {
+                                "Jam live (${jamState.listenerCount}) • ListenBrainz • Last.fm"
+                            } else {
+                                "Listen Together • ListenBrainz • Last.fm"
+                            }
+                            SettingsCategory.BACKUP_UPDATES ->
+                                "JSON & M3U backup • v${appUpdateInfo.currentVersionName} • GitHub"
+                        }
+                        val accentHighlight = (item == SettingsCategory.JAM_SCROBBLING && jamState.isActive) ||
+                            (item == SettingsCategory.EQUALIZER && equalizerState.isEnabled)
+
+                        SettingsHubRow(
+                            icon = item.icon,
+                            title = item.title,
+                            subtitle = subtitle,
+                            isHighlighted = accentHighlight,
+                            onClick = { activeCategoryName = item.name },
+                            modifier = Modifier.testTag("settings_category_${item.tagKey}")
+                        )
+                    }
+
+                    item(key = "settings_hub_version_footer") {
+                        Text(
+                            text = "Echoic v${appUpdateInfo.currentVersionName}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = MutedSlate.copy(alpha = 0.65f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 24.dp, bottom = 8.dp)
+                        )
+                    }
                 }
-            }
+            } else {
+                // Dedicated Sub-Screen with ← Back Header
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SoftTonalCircleIconButton(
+                            icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back to Settings",
+                            onClick = { activeCategoryName = null },
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            inactiveTint = AlabasterWhite,
+                            containerColor = Color.Transparent,
+                            modifier = Modifier.testTag("settings_subscreen_back_button")
+                        )
+                        Text(
+                            text = category.title,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = AlabasterWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    HorizontalDivider(color = SubtleBorder.copy(alpha = 0.45f))
 
-            if (appUpdateInfo.isUpdateAvailable) {
-                item(key = "settings_update_banner_top") {
-                    AppUpdateCheckerCard(
-                        updateInfo = appUpdateInfo,
-                        onCheckForUpdates = onCheckForUpdates
-                    )
-                }
-            }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp)
+                            .testTag("settings_subscreen_lazy_column"),
+                        contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        when (category) {
+                            SettingsCategory.APPEARANCE -> {
+                                item(key = "studio_appearance_themes") {
+                                    AppearanceAndThemesCard(
+                                        themeState = themeState,
+                                        onSelectThemePreset = onSelectThemePreset,
+                                        onSetAmoledPureBlack = onSetAmoledPureBlack,
+                                        onSetDynamicArtworkTint = onSetDynamicArtworkTint
+                                    )
+                                }
+                                item(key = "studio_music_taste_profile_card") {
+                                    MusicTasteSettingsCard(
+                                        selectedTasteGenres = selectedTasteGenres,
+                                        onOpenTasteEditor = onOpenTasteEditor
+                                    )
+                                }
+                            }
 
-            item(key = "studio_appearance_themes") {
-                AppearanceAndThemesCard(
-                    themeState = themeState,
-                    onSelectThemePreset = onSelectThemePreset,
-                    onSetAmoledPureBlack = onSetAmoledPureBlack,
-                    onSetDynamicArtworkTint = onSetDynamicArtworkTint
-                )
-            }
+                            SettingsCategory.PLAYBACK -> {
+                                item(key = "studio_playback_dynamics_card") {
+                                    PlaybackAndDynamicsCard(
+                                        equalizerState = equalizerState,
+                                        playbackSpeed = playbackSpeed,
+                                        playbackPitch = playbackPitch,
+                                        onSetCrossfadeSeconds = onSetCrossfadeSeconds,
+                                        onSetGaplessPlayback = onSetGaplessPlayback,
+                                        onSetLoudnessNormEnabled = onSetLoudnessNormalizationEnabled,
+                                        onSetLoudnessGainMb = onSetLoudnessTargetGainMb,
+                                        onSetSponsorBlockEnabled = onSetSponsorBlockEnabled,
+                                        onSetSpeed = onSetSpeed,
+                                        onSetPitch = onSetPitch
+                                    )
+                                }
+                            }
 
-            item(key = "studio_audio_quality_data_saver") {
-                AudioQualityAndDataSaverCard(
-                    settings = audioQualitySettings,
-                    onSelectQualityMode = onSelectStreamingQualityMode
-                )
-            }
+                            SettingsCategory.AUDIO_QUALITY -> {
+                                item(key = "studio_audio_quality_data_saver") {
+                                    AudioQualityAndDataSaverCard(
+                                        settings = audioQualitySettings,
+                                        onSelectQualityMode = onSelectStreamingQualityMode
+                                    )
+                                }
+                            }
 
-            item(key = "studio_playback_dynamics_card") {
-                PlaybackAndDynamicsCard(
-                    equalizerState = equalizerState,
-                    playbackSpeed = playbackSpeed,
-                    playbackPitch = playbackPitch,
-                    onSetCrossfadeSeconds = onSetCrossfadeSeconds,
-                    onSetGaplessPlayback = onSetGaplessPlayback,
-                    onSetLoudnessNormEnabled = onSetLoudnessNormalizationEnabled,
-                    onSetLoudnessGainMb = onSetLoudnessTargetGainMb,
-                    onSetSponsorBlockEnabled = onSetSponsorBlockEnabled,
-                    onSetSpeed = onSetSpeed,
-                    onSetPitch = onSetPitch
-                )
-            }
+                            SettingsCategory.CAR_BLUETOOTH -> {
+                                item(key = "studio_driving_mode_card") {
+                                    BluetoothAndCarCard(
+                                        settings = bluetoothSettings,
+                                        onSetAutoResume = onSetAutoResumeOnBluetooth,
+                                        onSetAutoDrivingMode = onSetAutoDrivingModeOnBluetooth,
+                                        onOpenDrivingMode = onOpenDrivingMode
+                                    )
+                                }
+                            }
 
-            item(key = "studio_eq_header") {
+                            SettingsCategory.JAM_SCROBBLING -> {
+                                item(key = "studio_jam_listen_together_card") {
+                                    JamSettingsEntryCard(
+                                        jamState = jamState,
+                                        onOpenJam = onOpenJam
+                                    )
+                                }
+                                item(key = "studio_scrobbling_card") {
+                                    ScrobblingSettingsCard(
+                                        scrobbleSettings = scrobbleSettings,
+                                        pendingScrobbleCount = pendingScrobbleCount,
+                                        onSaveScrobbleSettings = onSaveScrobbleSettings,
+                                        onSignInLastFm = onSignInLastFm,
+                                        onFlushPendingScrobbles = onFlushPendingScrobbles
+                                    )
+                                }
+                            }
+
+                            SettingsCategory.BACKUP_UPDATES -> {
+                                item(key = "studio_backup_restore_card") {
+                                    BackupAndRestoreCard(
+                                        onExportBackup = onExportLibraryBackup,
+                                        onImportBackup = onImportLibraryBackup
+                                    )
+                                }
+                                item(key = "studio_app_update_card") {
+                                    AppUpdateCheckerCard(
+                                        updateInfo = appUpdateInfo,
+                                        onCheckForUpdates = onCheckForUpdates
+                                    )
+                                }
+                            }
+
+                            SettingsCategory.EQUALIZER -> {
+                                item(key = "studio_eq_header") {
                 Surface(
                     color = CarbonSurface,
                     shape = RoundedCornerShape(22.dp),
@@ -579,137 +779,240 @@ fun StudioEqualizerConsole(
                     }
                 }
             }
-
-            // 3.5 Car, Android Auto & Bluetooth Card
-            item(key = "studio_driving_mode_card") {
-                BluetoothAndCarCard(
-                    settings = bluetoothSettings,
-                    onSetAutoResume = onSetAutoResumeOnBluetooth,
-                    onSetAutoDrivingMode = onSetAutoDrivingModeOnBluetooth,
-                    onOpenDrivingMode = onOpenDrivingMode
-                )
-            }
-
-            // 3.6 ListenBrainz & Last.fm Scrobbling Card
-            item(key = "studio_scrobbling_card") {
-                ScrobblingSettingsCard(
-                    scrobbleSettings = scrobbleSettings,
-                    pendingScrobbleCount = pendingScrobbleCount,
-                    onSaveScrobbleSettings = onSaveScrobbleSettings,
-                    onSignInLastFm = onSignInLastFm,
-                    onFlushPendingScrobbles = onFlushPendingScrobbles
-                )
-            }
-
-            // 4. Personalize Music Taste Card (Re-open 2-step Genre & Artist Editor anytime)
-            item(key = "studio_music_taste_profile_card") {
-                Surface(
-                    color = CarbonSurface,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(0.75.dp, SubtleBorder.copy(alpha = 0.75f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable(onClick = onOpenTasteEditor)
-                        .testTag("settings_edit_taste_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ElectricMint.copy(alpha = 0.14f))
-                                    .border(0.75.dp, ElectricMint.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = ElectricMint,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "Music Taste & Artists",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = AlabasterWhite
-                                )
-                                Text(
-                                    text = if (selectedTasteGenres.isNotEmpty()) {
-                                        selectedTasteGenres.take(4).joinToString(" • ")
-                                    } else {
-                                        "Pick genres & favorite artists to tune Home & Mixes"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MutedSlate,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Surface(
-                            color = ElectricMint,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("settings_edit_taste_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "Edit",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    color = ThemeOnPrimary
-                                )
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = ThemeOnPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
 
-            // 4.5 Library Backup & Restore (JSON / M3U)
-            item(key = "studio_backup_restore_card") {
-                BackupAndRestoreCard(
-                    onExportBackup = onExportLibraryBackup,
-                    onImportBackup = onImportLibraryBackup
-                )
+@Composable
+private fun SettingsHubRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    isHighlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (isHighlighted) ElectricMint else AlabasterWhite.copy(alpha = 0.88f),
+            modifier = Modifier.size(24.dp)
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = AlabasterWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isHighlighted) ElectricMint else MutedSlate,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MutedSlate.copy(alpha = 0.65f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun JamSettingsEntryCard(
+    jamState: JamUiState,
+    onOpenJam: () -> Unit
+) {
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(
+            width = if (jamState.isActive) 1.dp else 0.75.dp,
+            color = if (jamState.isActive) ElectricMint.copy(alpha = 0.55f) else SubtleBorder.copy(alpha = 0.75f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_jam_entry_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (jamState.isActive) ElectricMint.copy(alpha = 0.16f)
+                            else CyberCyan.copy(alpha = 0.14f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Group,
+                        contentDescription = null,
+                        tint = if (jamState.isActive) ElectricMint else CyberCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (jamState.isActive) "Room Jam Live" else "Room Jam (Multi-Speaker)",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = if (jamState.isActive) {
+                            "Code ${JamProtocolUtils.formatRoomCodeForDisplay(jamState.roomCode)} · ${jamState.listenerCount} phones synced"
+                        } else {
+                            "Sync phones in the same room over Wi-Fi or Hotspot"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (jamState.isActive) ElectricMint else MutedSlate
+                    )
+                }
             }
 
-            // 5. GitHub Releases App Update & Repo Card (when not already shown at top)
-            if (!appUpdateInfo.isUpdateAvailable) {
-                item(key = "studio_app_update_card") {
-                    AppUpdateCheckerCard(
-                        updateInfo = appUpdateInfo,
-                        onCheckForUpdates = onCheckForUpdates
+            Button(
+                onClick = onOpenJam,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (jamState.isActive) ElectricMint else CyberCyan,
+                    contentColor = ThemeOnPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("settings_open_jam_button")
+            ) {
+                Text(
+                    text = if (jamState.isActive) "Open Active Jam" else "Start or Join a Jam",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicTasteSettingsCard(
+    selectedTasteGenres: List<String>,
+    onOpenTasteEditor: () -> Unit
+) {
+    Surface(
+        color = CarbonSurface,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(0.75.dp, SubtleBorder.copy(alpha = 0.75f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpenTasteEditor)
+            .testTag("settings_edit_taste_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ElectricMint.copy(alpha = 0.14f))
+                        .border(0.75.dp, ElectricMint.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = ElectricMint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Music Taste & Artists",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = AlabasterWhite
+                    )
+                    Text(
+                        text = if (selectedTasteGenres.isNotEmpty()) {
+                            selectedTasteGenres.take(4).joinToString(" • ")
+                        } else {
+                            "Pick genres & favorite artists to tune Home & Mixes"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MutedSlate,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Surface(
+                color = ElectricMint,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.testTag("settings_edit_taste_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Edit",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = ThemeOnPrimary
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = ThemeOnPrimary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }

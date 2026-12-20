@@ -87,6 +87,7 @@ import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Lyrics
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MyLocation
@@ -1166,6 +1167,8 @@ fun ExpandedPlayerSheet(
     onSetLoudnessNormalizationEnabled: (Boolean) -> Unit = {},
     onSetLoudnessTargetGainMb: (Int) -> Unit = {},
     onOpenDrivingMode: () -> Unit = {},
+    isJamActive: Boolean = false,
+    onOpenJam: () -> Unit = {},
     autoQueuedIds: Set<String> = emptySet(),
     isRefillingAutoQueue: Boolean = false
 ) {
@@ -1486,6 +1489,8 @@ fun ExpandedPlayerSheet(
                                 },
                                 onOpenQuickAudio = { showQuickAudioSheet = true },
                                 onOpenDrivingMode = onOpenDrivingMode,
+                                isJamActive = isJamActive,
+                                onOpenJam = onOpenJam,
                                 onShareTrack = {
                                     val shareText = "Listening to \"${currentTrack.title}\" by ${currentTrack.artist} on Echoic"
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -1732,6 +1737,8 @@ private fun PlayerControlsTabContent(
     onOpenAlbum: () -> Unit,
     onOpenQuickAudio: () -> Unit,
     onOpenDrivingMode: () -> Unit,
+    isJamActive: Boolean = false,
+    onOpenJam: () -> Unit = {},
     onShareTrack: () -> Unit
 ) {
     val reduceMotion = LocalMotionConfig.current.reduceMotion
@@ -2036,6 +2043,20 @@ private fun PlayerControlsTabContent(
                         containerColor = frostedFill,
                         borderColor = frostedBorder,
                         modifier = Modifier.testTag("expanded_driving_mode_button")
+                    )
+
+                    FrostedGlassCircleIconButton(
+                        icon = Icons.Outlined.Group,
+                        contentDescription = if (isJamActive) "Jam Live" else "Echoic Jam",
+                        onClick = onOpenJam,
+                        size = 42.dp,
+                        iconSize = 19.dp,
+                        isActive = isJamActive,
+                        activeTint = ElectricMint,
+                        inactiveTint = AlabasterWhite,
+                        containerColor = if (isJamActive) ElectricMint.copy(alpha = 0.2f) else frostedFill,
+                        borderColor = if (isJamActive) ElectricMint.copy(alpha = 0.65f) else frostedBorder,
+                        modifier = Modifier.testTag("expanded_jam_button")
                     )
 
                     FrostedGlassCircleIconButton(

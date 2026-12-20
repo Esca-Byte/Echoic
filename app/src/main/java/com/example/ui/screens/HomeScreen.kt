@@ -130,6 +130,7 @@ import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Radio
@@ -155,6 +156,7 @@ import com.example.ui.components.AnimatedFavoriteButton
 import com.example.ui.components.DrivingModeOverlay
 import com.example.ui.components.EchoicReplayBottomSheet
 import com.example.ui.components.ExpandedPlayerSheet
+import com.example.ui.components.JamSessionBottomSheet
 import com.example.ui.components.MiniPlayer
 import com.example.ui.components.MiniWaveformIndicator
 import com.example.ui.components.OptimizedArtworkImage
@@ -210,6 +212,8 @@ fun HomeScreen(
     val pendingSharedMedia by viewModel.pendingSharedMedia.collectAsStateWithLifecycle()
     val isPlayerExpanded by viewModel.isPlayerExpanded.collectAsStateWithLifecycle()
     val isDrivingModeActive by viewModel.isDrivingModeActive.collectAsStateWithLifecycle()
+    val isJamSheetOpen by viewModel.isJamSheetOpen.collectAsStateWithLifecycle()
+    val jamState by viewModel.jamState.collectAsStateWithLifecycle()
     val statusBannerMessage by viewModel.statusBannerMessage.collectAsStateWithLifecycle()
     val hasCompletedOnboarding by viewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
     val isEditingTaste by viewModel.isEditingTaste.collectAsStateWithLifecycle()
@@ -583,6 +587,24 @@ fun HomeScreen(
             )
         }
 
+        if (isJamSheetOpen) {
+            JamSessionBottomSheet(
+                jamState = jamState,
+                onStartHost = viewModel::startJamHost,
+                onJoinByCodeOrLink = viewModel::joinJamByCodeOrLink,
+                onJoinNearbyRoom = viewModel::joinNearbyJam,
+                onJoinBluetoothHost = viewModel::joinBluetoothJam,
+                onRefreshBluetoothState = viewModel::refreshJamBluetoothState,
+                onSetAllowGuestControl = viewModel::setJamAllowGuestControl,
+                onSetManualSyncTrimMs = viewModel::setJamManualSyncTrimMs,
+                onLeaveOrEndJam = viewModel::leaveOrEndJam,
+                onStartNearbyDiscovery = viewModel::startNearbyJamDiscovery,
+                onStopNearbyDiscovery = viewModel::stopNearbyJamDiscovery,
+                onCopyCodeFeedback = viewModel::notifyStatusBanner,
+                onDismiss = viewModel::closeJamSheet
+            )
+        }
+
         AnimatedVisibility(
             visible = isDrivingModeActive,
             enter = fadeIn(tween(180)),
@@ -665,6 +687,8 @@ private fun HomeTabBridge(
         onClearRecentlyPlayed = viewModel::clearRecentlyPlayedSongs,
         onOpenSearchTab = { viewModel.selectBottomTab(BottomNavTab.SEARCH) },
         onOpenDrivingMode = { viewModel.setDrivingModeActive(true) },
+        isJamActive = viewModel.jamState.collectAsStateWithLifecycle().value.isActive,
+        onOpenJam = viewModel::openJamSheet,
         onOpenArtist = viewModel::openArtistHub,
         onOpenTasteEditor = viewModel::openTasteEditor
     )
@@ -878,6 +902,7 @@ private fun SettingsTabBridge(
     val bluetoothSettings by viewModel.bluetoothSettings.collectAsStateWithLifecycle()
     val scrobbleSettings by viewModel.scrobbleSettings.collectAsStateWithLifecycle()
     val pendingScrobbleCount by viewModel.pendingScrobbleCount.collectAsStateWithLifecycle()
+    val jamState by viewModel.jamState.collectAsStateWithLifecycle()
     val selectedTasteGenres by viewModel.selectedTasteGenres.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -910,6 +935,8 @@ private fun SettingsTabBridge(
         onSaveScrobbleSettings = viewModel::saveScrobbleSettings,
         onSignInLastFm = viewModel::signInLastFm,
         onFlushPendingScrobbles = viewModel::flushPendingScrobbles,
+        jamState = jamState,
+        onOpenJam = viewModel::openJamSheet,
         themeState = themeState,
         onSelectThemePreset = viewModel::selectThemePreset,
         onSetAmoledPureBlack = viewModel::setAmoledPureBlack,
@@ -1252,7 +1279,9 @@ private fun ExpandedPlayerStateBridge(
         onApplyEqPreset = viewModel::applyEqualizerPreset,
         onSetLoudnessNormalizationEnabled = viewModel::setLoudnessNormalizationEnabled,
         onSetLoudnessTargetGainMb = viewModel::setLoudnessTargetGainMb,
-        onOpenDrivingMode = { viewModel.setDrivingModeActive(true) }
+        onOpenDrivingMode = { viewModel.setDrivingModeActive(true) },
+        isJamActive = viewModel.jamState.collectAsStateWithLifecycle().value.isActive,
+        onOpenJam = viewModel::openJamSheet
     )
 }
 
@@ -1429,6 +1458,8 @@ private fun RichHomeTabContent(
     onClearRecentlyPlayed: () -> Unit,
     onOpenSearchTab: () -> Unit,
     onOpenDrivingMode: () -> Unit = {},
+    isJamActive: Boolean = false,
+    onOpenJam: () -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
     onOpenTasteEditor: () -> Unit = {}
 ) {
@@ -1600,6 +1631,18 @@ private fun RichHomeTabContent(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SoftTonalCircleIconButton(
+                                icon = Icons.Outlined.Group,
+                                contentDescription = if (isJamActive) "Jam Live" else "Echoic Jam",
+                                onClick = onOpenJam,
+                                size = 40.dp,
+                                iconSize = 19.dp,
+                                isActive = isJamActive,
+                                activeTint = ElectricMint,
+                                inactiveTint = AlabasterWhite,
+                                modifier = Modifier.testTag("home_jam_button")
+                            )
+
                             SoftTonalCircleIconButton(
                                 icon = Icons.Filled.DirectionsCar,
                                 contentDescription = "Driving Mode",

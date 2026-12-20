@@ -55,6 +55,12 @@ import com.example.data.model.defaultEqBands
 import com.example.data.remote.GitHubUpdateChecker
 import com.example.data.remote.ScrobbleManager
 import com.example.data.repository.MusicRepository
+import com.example.jam.JamPlaybackBridge
+import com.example.jam.JamPlaybackSnapshot
+import com.example.jam.JamSessionManager
+import com.example.jam.JamUiState
+import com.example.jam.NearbyJamRoom
+import com.example.jam.PairedBluetoothPeer
 import com.example.service.PlaybackService
 import com.example.widget.MiniPlayerWidgetProvider
 import coil.Coil
@@ -315,6 +321,99 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isDrivingModeActive = MutableStateFlow(false)
     val isDrivingModeActive: StateFlow<Boolean> = _isDrivingModeActive.asStateFlow()
+
+    private val _isJamSheetOpen = MutableStateFlow(false)
+    val isJamSheetOpen: StateFlow<Boolean> = _isJamSheetOpen.asStateFlow()
+
+    private val jamSessionManager: JamSessionManager = JamSessionManager(
+        context = application,
+        scope = viewModelScope,
+        bridge = object : JamPlaybackBridge {
+            override fun getPlaybackSnapshot(): JamPlaybackSnapshot {
+                val controller = mediaController
+                val livePositionMs = if (controller != null && controller.isConnected && controller.mediaItemCount > 0) {
+                    controller.currentPosition.coerceAtLeast(0L)
+                } else {
+                    _progressMs.value
+                }
+                val livePlaying = if (controller != null && controller.isConnected && controller.mediaItemCount > 0) {
+                    controller.isPlaying
+                } else {
+                    _isPlaying.value
+                }
+                return JamPlaybackSnapshot(
+                    currentTrack = _currentTrack.value,
+                    queue = _queue.value,
+                    isPlaying = livePlaying,
+                    isResolvingStream = _isResolvingStream.value,
+                    positionMs = livePositionMs,
+                    playbackSpeed = _playbackSpeed.value
+                )
+            }
+
+            override fun applyRemoteTrackAndPlay(
+                track: SongItem,
+                queue: List<SongItem>,
+                positionMs: Long,
+                isPlaying: Boolean
+            ) {
+                playSong(
+                    song = track,
+                    customQueue = queue,
+                    startPositionMs = positionMs,
+                    recordHistory = true
+                )
+                if (!isPlaying) {
+                    viewModelScope.launch {
+                        delay(450L)
+                        if (_currentTrack.value?.id == track.id && _isPlaying.value) {
+                            _isPlaying.value = false
+                            mediaController?.pause()
+                        }
+                    }
+                }
+            }
+
+            override fun applyRemotePlayPause(isPlaying: Boolean, positionMs: Long) {
+                val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1L))
+                _progressMs.value = clamped
+                mediaController?.seekTo(clamped)
+                _isPlaying.value = isPlaying
+                if (isPlaying) {
+                    mediaController?.play()
+                } else {
+                    mediaController?.pause()
+                }
+            }
+
+            override fun applyRemoteSeek(positionMs: Long) {
+                val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1L))
+                _progressMs.value = clamped
+                updateSyncedLyricIndex(clamped)
+                mediaController?.seekTo(clamped)
+            }
+
+            override fun applyRemoteDriftSpeed(speed: Float) {
+                val clamped = speed.coerceIn(0.85f, 1.25f)
+                mediaController?.let { controller ->
+                    if (controller.isConnected) {
+                        controller.setPlaybackParameters(PlaybackParameters(clamped, _playbackPitch.value))
+                    }
+                }
+            }
+
+            override fun applyRemoteQueueAdd(song: SongItem, addedBy: String) {
+                addToQueue(song)
+                showStatusMessage("$addedBy added \"${song.title}\" to Jam queue")
+            }
+
+            override fun onJamToast(message: String) {
+                showStatusMessage(message)
+            }
+        }
+    )
+
+    val jamState: StateFlow<JamUiState> = jamSessionManager.uiState
 
     private val _storageBreakdown = MutableStateFlow(StorageBreakdownData())
     val storageBreakdown: StateFlow<StorageBreakdownData> = _storageBreakdown.asStateFlow()
@@ -2675,6 +2774,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recordHistory: Boolean = true,
         isAutoRecovery: Boolean = false
     ) {
+        if (!jamSessionManager.isApplyingRemoteUpdate && !jamState.value.canControlPlayback) {
+            showStatusMessage("Host controls playback — add songs to queue instead")
+            return
+        }
         val requestSeq = playRequestSeq.incrementAndGet()
         playSongJob?.cancel()
         if (!isAutoRecovery) {
@@ -2787,6 +2890,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         // Proactively hydrate endless queue if < 5 tracks remain ahead (or customQueue is empty)
         maybeReplenishEndlessQueue()
+        jamSessionManager.onLocalPlaybackStateChanged()
 
         // INSTANT 0ms FAST-PATH: If stream URL is already known/cached, start ExoPlayer immediately on main thread
         if (!fastResolvedUrl.isNullOrBlank()) {
@@ -2857,6 +2961,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun addToQueue(song: SongItem) {
+        if (!jamSessionManager.isApplyingRemoteUpdate && jamState.value.isGuest) {
+            jamSessionManager.onLocalQueueAdd(song)
+            return
+        }
         val currentList = _queue.value.toMutableList()
         if (currentList.isEmpty()) {
             playSong(song, listOf(song))
@@ -2891,6 +2999,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlaybackService.syncQueueFromUi(currentList, _currentTrack.value)
         persistPlaybackSession()
         showStatusMessage("Added to queue")
+        jamSessionManager.onLocalQueueAdd(song)
     }
 
     /**
@@ -3016,6 +3125,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePlayPause() {
+        if (!jamSessionManager.isApplyingRemoteUpdate && !jamState.value.canControlPlayback) {
+            showStatusMessage("Host controls playback in this Jam")
+            return
+        }
         val controller = mediaController
         val activeSong = _currentTrack.value
         if (activeSong == null) {
@@ -3042,14 +3155,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 persistPlaybackSession()
             }
         }
+        jamSessionManager.onLocalPlaybackStateChanged()
     }
 
     fun seekTo(positionMs: Long) {
+        if (!jamSessionManager.isApplyingRemoteUpdate && !jamState.value.canControlPlayback) {
+            showStatusMessage("Host controls playback in this Jam")
+            return
+        }
         val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1L))
         _progressMs.value = clamped
         updateSyncedLyricIndex(clamped)
         mediaController?.seekTo(clamped)
         persistPlaybackSession()
+        jamSessionManager.onLocalSeek(clamped)
     }
 
     fun skipNext(isAutoRecovery: Boolean = false) {
@@ -3857,7 +3976,65 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openJamSheet() {
+        _isJamSheetOpen.value = true
+    }
+
+    fun closeJamSheet() {
+        _isJamSheetOpen.value = false
+    }
+
+    fun startJamHost(nickname: String) {
+        jamSessionManager.startHosting(nickname)
+    }
+
+    fun joinJamByCodeOrLink(codeOrLink: String, nickname: String) {
+        jamSessionManager.joinRoomByCodeOrLink(codeOrLink, nickname)
+    }
+
+    fun joinNearbyJam(room: NearbyJamRoom, nickname: String) {
+        jamSessionManager.joinNearbyRoom(room, nickname)
+    }
+
+    fun joinBluetoothJam(peer: PairedBluetoothPeer, nickname: String) {
+        jamSessionManager.joinBluetoothHost(peer, nickname)
+    }
+
+    fun refreshJamBluetoothState() {
+        jamSessionManager.refreshBluetoothState()
+    }
+
+    fun setJamAllowGuestControl(allowed: Boolean) {
+        jamSessionManager.setAllowGuestPlaybackControl(allowed)
+    }
+
+    fun setJamManualSyncTrimMs(trimMs: Long) {
+        jamSessionManager.setManualSyncTrimMs(trimMs)
+    }
+
+    fun leaveOrEndJam() {
+        jamSessionManager.leaveOrEndJam(silent = false)
+    }
+
+    fun startNearbyJamDiscovery() {
+        jamSessionManager.startNearbyDiscovery()
+    }
+
+    fun stopNearbyJamDiscovery() {
+        jamSessionManager.stopNearbyDiscovery()
+    }
+
+    fun handleIncomingJamUri(rawUri: String) {
+        _isJamSheetOpen.value = true
+        jamSessionManager.joinRoomByCodeOrLink(rawUri, jamState.value.displayName)
+    }
+
+    fun notifyStatusBanner(message: String) {
+        showStatusMessage(message)
+    }
+
     override fun onCleared() {
+        jamSessionManager.release()
         persistPlaybackSession()
         persistAudioConsoleSettings()
         sleepTimerJob?.cancel()

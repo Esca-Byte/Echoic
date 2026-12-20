@@ -13,8 +13,8 @@ android {
     applicationId = "com.aistudio.somify.xkpqzr"
     minSdk = 26
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.5.0"
+    versionCode = 7
+    versionName = "1.6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -97,9 +97,10 @@ dependencies {
   implementation(libs.androidx.media3.database)
   implementation(libs.androidx.media3.common)
 
-  // Native Android OkHttp + Kotlinx Serialization JSON
+  // Native Android OkHttp + Kotlinx Serialization JSON + On-Device QR Generation
   implementation(libs.okhttp)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.zxing.core)
 
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

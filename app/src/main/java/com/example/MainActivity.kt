@@ -74,12 +74,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun dispatchIncomingShareIntent(incomingIntent: Intent?) {
-        if (incomingIntent?.action != Intent.ACTION_SEND) return
+        if (incomingIntent == null) return
+        if (incomingIntent.action == Intent.ACTION_VIEW) {
+            val dataUri = incomingIntent.data
+            if (dataUri != null &&
+                dataUri.scheme.equals("echoic", ignoreCase = true) &&
+                dataUri.host.equals("jam", ignoreCase = true)
+            ) {
+                playerViewModel.handleIncomingJamUri(dataUri.toString())
+                incomingIntent.data = null
+                return
+            }
+        }
+        if (incomingIntent.action != Intent.ACTION_SEND) return
         val sharedText = incomingIntent.getStringExtra(Intent.EXTRA_TEXT)
             ?: incomingIntent.getStringExtra(Intent.EXTRA_SUBJECT)
             ?: return
         if (sharedText.isNotBlank()) {
-            playerViewModel.handleIncomingSharedText(sharedText)
+            if (sharedText.contains("echoic://jam/", ignoreCase = true)) {
+                playerViewModel.handleIncomingJamUri(sharedText)
+            } else {
+                playerViewModel.handleIncomingSharedText(sharedText)
+            }
             incomingIntent.removeExtra(Intent.EXTRA_TEXT)
             incomingIntent.removeExtra(Intent.EXTRA_SUBJECT)
         }

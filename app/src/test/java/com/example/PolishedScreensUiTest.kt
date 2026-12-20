@@ -25,7 +25,14 @@ import com.example.data.model.OnboardingGenreOption
 import com.example.data.model.PlaylistItem
 import com.example.data.model.SongItem
 import com.example.data.model.StorageBreakdownData
+import com.example.jam.JamConnectionState
+import com.example.jam.JamPeer
+import com.example.jam.JamRole
+import com.example.jam.JamUiState
+import com.example.jam.NearbyJamRoom
+import com.example.jam.PairedBluetoothPeer
 import com.example.ui.components.DrivingModeOverlay
+import com.example.ui.components.JamSessionSheetContent
 import com.example.ui.components.StudioEqualizerConsole
 import com.example.ui.screens.LibraryTabScreenContent
 import com.example.ui.screens.TasteOnboardingScreen
@@ -73,14 +80,16 @@ class PolishedScreensUiTest {
         }
 
         composeRule.onNodeWithText("Settings").assertIsDisplayed()
-        composeRule.onNodeWithText("Themes, audio & equalizer").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_eq_lazy_column").performScrollToNode(hasText("BYPASSED"))
+        composeRule.onNodeWithTag("settings_category_appearance").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_category_equalizer").performClick()
+
+        composeRule.onNodeWithTag("settings_subscreen_lazy_column").performScrollToNode(hasText("BYPASSED"))
         composeRule.onNodeWithText("BYPASSED").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_eq_lazy_column")
+        composeRule.onNodeWithTag("settings_subscreen_lazy_column")
             .performScrollToNode(hasTestTag("studio_eq_master_switch"))
         composeRule.onNodeWithTag("studio_eq_master_switch").performClick()
-        composeRule.onNodeWithTag("settings_eq_lazy_column").performScrollToNode(hasText("STUDIO WARMTH"))
+        composeRule.onNodeWithTag("settings_subscreen_lazy_column").performScrollToNode(hasText("STUDIO WARMTH"))
         composeRule.onNodeWithText("STUDIO WARMTH").assertIsDisplayed()
     }
 
@@ -222,7 +231,7 @@ class PolishedScreensUiTest {
             }
         }
 
-        // Update banner appears with compact Get Update & GitHub Repo actions
+        // Update banner appears at top of the Spotify-style Settings Hub
         composeRule.onNodeWithText("Update Available").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_open_release_button").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_open_repo_button").assertIsDisplayed()
@@ -232,36 +241,134 @@ class PolishedScreensUiTest {
         // Storage & Cache card is intentionally removed from Settings
         composeRule.onNodeWithTag("settings_storage_cache_card").assertDoesNotExist()
 
-        // Loudness normalization toggle works
-        composeRule.onNodeWithTag("settings_eq_lazy_column")
+        // Navigate into Playback sub-screen -> Loudness & SponsorBlock toggles work
+        composeRule.onNodeWithTag("settings_category_playback").performClick()
+        composeRule.onNodeWithTag("settings_subscreen_lazy_column")
             .performScrollToNode(hasTestTag("settings_loudness_norm_switch"))
         composeRule.onNodeWithTag("settings_loudness_norm_switch").performClick()
         assertTrue(loudnessEnabled)
 
-        // SponsorBlock toggle works
-        composeRule.onNodeWithTag("settings_eq_lazy_column")
+        composeRule.onNodeWithTag("settings_subscreen_lazy_column")
             .performScrollToNode(hasTestTag("settings_sponsorblock_switch"))
         composeRule.onNodeWithTag("settings_sponsorblock_switch").performClick()
         assertTrue(!sponsorBlockEnabled)
 
-        // Driving mode launcher & Bluetooth automation work
+        // Navigate back to Hub -> open Car and Bluetooth sub-screen
+        composeRule.onNodeWithTag("settings_subscreen_back_button").performClick()
         composeRule.onNodeWithTag("settings_eq_lazy_column")
-            .performScrollToNode(hasTestTag("settings_driving_mode_card"))
+            .performScrollToNode(hasTestTag("settings_category_car_bluetooth"))
+        composeRule.onNodeWithTag("settings_category_car_bluetooth").performClick()
         composeRule.onNodeWithTag("settings_launch_driving_mode_button").performClick()
         assertTrue(drivingLaunched)
         composeRule.onNodeWithTag("settings_bt_auto_resume_switch").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_bt_auto_drive_switch").assertIsDisplayed()
 
-        // Scrobbling card renders
+        // Navigate back -> open Jam and scrobbling sub-screen
+        composeRule.onNodeWithTag("settings_subscreen_back_button").performClick()
         composeRule.onNodeWithTag("settings_eq_lazy_column")
+            .performScrollToNode(hasTestTag("settings_category_jam_scrobbling"))
+        composeRule.onNodeWithTag("settings_category_jam_scrobbling").performClick()
+        composeRule.onNodeWithTag("settings_open_jam_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_subscreen_lazy_column")
             .performScrollToNode(hasTestTag("settings_scrobbling_card"))
         composeRule.onNodeWithTag("settings_configure_scrobble_button").assertIsDisplayed()
 
-        // Backup & Restore card renders
+        // Navigate back -> open Backup and about sub-screen
+        composeRule.onNodeWithTag("settings_subscreen_back_button").performClick()
         composeRule.onNodeWithTag("settings_eq_lazy_column")
-            .performScrollToNode(hasTestTag("settings_backup_restore_card"))
+            .performScrollToNode(hasTestTag("settings_category_backup_updates"))
+        composeRule.onNodeWithTag("settings_category_backup_updates").performClick()
         composeRule.onNodeWithTag("settings_export_backup_button").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_import_backup_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun jamSessionSheet_rendersNearbyRoomsHostQrAndGuestControlToggle() {
+        var startedHostName = ""
+        var joinedNearbyCode = ""
+        var joinedBtMac = ""
+
+        composeRule.setContent {
+            EchoicTheme {
+                JamSessionSheetContent(
+                    jamState = JamUiState(
+                        displayName = "Alex",
+                        hasBluetoothPermission = true,
+                        isBluetoothEnabled = true,
+                        pairedBluetoothDevices = listOf(
+                            PairedBluetoothPeer(name = "Pixel 9 Host", address = "AA:BB:CC:DD:EE:FF")
+                        ),
+                        nearbyRooms = listOf(
+                            NearbyJamRoom(
+                                roomCode = "EC74K9",
+                                hostName = "Sam",
+                                hostIp = "192.168.1.24",
+                                port = 8765,
+                                serviceName = "Echoic_EC74K9_Sam"
+                            )
+                        ),
+                        isDiscoveringNearby = true
+                    ),
+                    onStartHost = { name -> startedHostName = name },
+                    onJoinByCodeOrLink = { _, _ -> },
+                    onJoinNearbyRoom = { room, _ -> joinedNearbyCode = room.roomCode },
+                    onJoinBluetoothHost = { peer, _ -> joinedBtMac = peer.address },
+                    onSetAllowGuestControl = {},
+                    onLeaveOrEndJam = {},
+                    onCopyCodeFeedback = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("jam_start_host_button").performClick()
+        assertEquals("Alex", startedHostName)
+
+        composeRule.onNodeWithTag("jam_bt_peer_AA:BB:CC:DD:EE:FF").performClick()
+        assertEquals("AA:BB:CC:DD:EE:FF", joinedBtMac)
+
+        composeRule.onNodeWithTag("jam_nearby_room_EC74K9").performClick()
+        assertEquals("EC74K9", joinedNearbyCode)
+    }
+
+    @Test
+    fun jamSessionSheet_activeHostShowsRoomCodeQrAndGuestControlToggle() {
+        var guestControlAllowed = false
+        var endedJam = false
+
+        composeRule.setContent {
+            EchoicTheme {
+                JamSessionSheetContent(
+                    jamState = JamUiState(
+                        role = JamRole.HOST,
+                        connectionState = JamConnectionState.CONNECTED,
+                        roomCode = "EC74K9",
+                        displayName = "Alex",
+                        hostName = "Alex",
+                        lanHostAddress = "192.168.1.24:8765",
+                        inviteUri = "echoic://jam/EC74K9?host=192.168.1.24&port=8765",
+                        allowGuestPlaybackControl = guestControlAllowed,
+                        peers = listOf(
+                            JamPeer(id = "p1", displayName = "Alex", isHost = true),
+                            JamPeer(id = "p2", displayName = "Maya", isHost = false)
+                        ),
+                        statusText = "2 speakers synced in room"
+                    ),
+                    onStartHost = {},
+                    onJoinByCodeOrLink = { _, _ -> },
+                    onJoinNearbyRoom = { _, _ -> },
+                    onSetAllowGuestControl = { guestControlAllowed = it },
+                    onLeaveOrEndJam = { endedJam = true },
+                    onCopyCodeFeedback = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("EC7-4K9").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_qr_code_box").assertIsDisplayed()
+        composeRule.onNodeWithTag("jam_guest_control_switch").performClick()
+        assertTrue(guestControlAllowed)
+        composeRule.onNodeWithTag("jam_leave_end_button").performClick()
+        assertTrue(endedJam)
     }
 
     @Test

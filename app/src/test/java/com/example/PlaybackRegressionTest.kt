@@ -27,6 +27,9 @@ import com.example.data.remote.ScrobbleManager
 import com.example.data.remote.SoundCloudExtractor
 import com.example.data.remote.SponsorBlockClient
 import com.example.data.repository.MusicRepository
+import com.example.jam.BluetoothJamTransport
+import com.example.jam.DriftCorrectionAction
+import com.example.jam.JamProtocolUtils
 import com.example.service.PlaybackService
 import com.example.ui.viewmodel.PlayerViewModel
 import com.example.widget.MiniPlayerWidgetProvider
@@ -489,5 +492,58 @@ class PlaybackRegressionTest {
         assertTrue(repo.isFullLengthStreamUrl("content://media/external/audio/media/42"))
         val sharedSc = repo.classifySharedInput("https://soundcloud.com/indie/sets/chill-mix")
         assertEquals("SoundCloud", sharedSc?.platform)
+    }
+
+    @Test
+    fun jamProtocolUtils_validatesLanInvitesClockSyncAndTightRoomDriftPolicy() {
+        val code = JamProtocolUtils.generateRoomCode()
+        assertEquals(6, code.length)
+        assertEquals("EC7-4K9", JamProtocolUtils.formatRoomCodeForDisplay("ec74k9"))
+
+        val lanUri = JamProtocolUtils.buildLanInviteUri("EC74K9", "192.168.1.24", 8765)
+        val parsedLan = JamProtocolUtils.parseLanInviteOrCode("Join my Room Jam: $lanUri")
+        assertEquals("EC74K9", parsedLan?.roomCode)
+        assertEquals("192.168.1.24", parsedLan?.lanHostIp)
+        assertEquals(8765, parsedLan?.lanPort)
+
+        val parsedDirectIp = JamProtocolUtils.parseLanInviteOrCode("192.168.43.1:8765")
+        assertEquals("192.168.43.1", parsedDirectIp?.lanHostIp)
+        assertEquals(8765, parsedDirectIp?.lanPort)
+
+        // NTP 4-timestamp clock offset & RTT calculation
+        val (offset, rtt) = JamProtocolUtils.computeClockOffsetAndRtt(
+            clientT0Ms = 1_000L,
+            hostT1Ms = 1_512L,
+            hostT2Ms = 1_514L,
+            clientT3Ms = 1_026L
+        )
+        assertEquals(24L, rtt)
+        assertEquals(500L, offset)
+
+        // Manual speaker offset trim applies cleanly to expected position
+        val expectedWithTrim = JamProtocolUtils.computeExpectedPositionMs(
+            anchorPositionMs = 10_000L,
+            isPlaying = true,
+            hostSentAtMs = 2_000L,
+            localNowMs = 2_500L,
+            clockOffsetMs = 0L,
+            playbackSpeed = 1.0f,
+            manualSyncTrimMs = 40L
+        )
+        assertEquals(10_540L, expectedWithTrim)
+
+        // Sub-25ms room-speaker PLL drift thresholds (<=25ms locked, 26..350ms proportional nudge, >350ms seek+lead)
+        assertTrue(JamProtocolUtils.decideDriftAction(10_000L, 10_020L) is DriftCorrectionAction.None)
+        val nudge = JamProtocolUtils.decideDriftAction(10_000L, 10_080L) as DriftCorrectionAction.SpeedNudge
+        assertTrue(nudge.speedMultiplier in 1.015f..1.06f)
+        val seek = JamProtocolUtils.decideDriftAction(10_000L, 10_800L) as DriftCorrectionAction.HardSeek
+        assertEquals(10_800L + JamProtocolUtils.SEEK_PIPELINE_LEAD_MS, seek.targetPositionMs)
+
+        // Bluetooth permission policy (Android 12+ requires BLUETOOTH_CONNECT, older APIs require none)
+        assertEquals(
+            Manifest.permission.BLUETOOTH_CONNECT,
+            BluetoothJamTransport.requiredBluetoothPermission(Build.VERSION_CODES.S)
+        )
+        assertNull(BluetoothJamTransport.requiredBluetoothPermission(Build.VERSION_CODES.R))
     }
 }
