@@ -18,6 +18,15 @@
 -keepclasseswithmembers class com.example.data.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.example.jam.**$$serializer { *; }
+-keepclassmembers class com.example.jam.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.example.jam.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class com.example.service.** { *; }
+-dontwarn com.google.zxing.**
 
 # Room Database & DAOs
 -keep class * extends androidx.room.RoomDatabase

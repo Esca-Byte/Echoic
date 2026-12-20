@@ -16,4 +16,8 @@
 local.properties
 .env
 debug.keystore
+*.jks
+*.keystore
+*.b64
+RELEASE_SIGNING_NOTES.txt
 .impeccable/
