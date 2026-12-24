@@ -34,6 +34,14 @@
 
 ---
 
+<div align="center">
+  <img src="docs/echoic-demo.gif" alt="Echoic App Promo Preview" width="320" />
+  <br />
+  <sub><b>Pure OLED black UI • Fluid swipe gestures • Live synced lyrics • Room Jam multi-speaker sync — all in ~4 MB</b></sub>
+</div>
+
+---
+
 ## Why Echoic?
 
 Most music streaming apps weigh **100+ MB**, require accounts, run background trackers, and gate basic features like offline playback or synced listening behind subscriptions.
@@ -50,13 +58,6 @@ Most music streaming apps weigh **100+ MB**, require accounts, run background tr
 
 ---
 
-## Preview
-
-<div align="center">
-  <img src="docs/echoic-demo.gif" alt="Echoic App Promo Preview" width="320" />
-  <br />
-  <sub><b>Pure OLED black UI • Fluid swipe gestures • Live synced lyrics • Room Jam multi-speaker sync — all in ~4 MB</b></sub>
-</div>
 
 ---
 
