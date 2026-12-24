@@ -20,6 +20,8 @@
   <p>
     <a href="https://github.com/Esca-Byte/Echoic/releases/latest"><strong>Download Latest Signed APK</strong></a>
     &nbsp;&middot;&nbsp;
+    <a href="#preview">Preview</a>
+    &nbsp;&middot;&nbsp;
     <a href="#features">Features</a>
     &nbsp;&middot;&nbsp;
     <a href="#installation">Install Guide</a>
@@ -48,45 +50,12 @@ Most music streaming apps weigh **100+ MB**, require accounts, run background tr
 
 ---
 
-## Screenshots
+## Preview
 
 <div align="center">
-  <table>
-    <tr>
-      <td align="center">
-        <img src="docs/screenshots/homepage.jpeg" alt="Echoic Home Screen" width="210" /><br />
-        <sub><b>Home</b></sub>
-      </td>
-      <td align="center">
-        <img src="docs/screenshots/playerpage.jpeg" alt="Echoic Now Playing Screen" width="210" /><br />
-        <sub><b>Now Playing</b></sub>
-      </td>
-      <td align="center">
-        <img src="docs/screenshots/lyricspage.jpeg" alt="Echoic Live Synced Lyrics" width="210" /><br />
-        <sub><b>Synced Lyrics &amp; Karaoke</b></sub>
-      </td>
-      <td align="center">
-        <img src="docs/screenshots/queuepage.jpeg" alt="Echoic Up Next Queue" width="210" /><br />
-        <sub><b>Up Next Queue</b></sub>
-      </td>
-    </tr>
-  </table>
-  <table>
-    <tr>
-      <td align="center">
-        <img src="docs/screenshots/searchpage.jpeg" alt="Echoic Search and Artist Results" width="210" /><br />
-        <sub><b>Search &amp; Voice</b></sub>
-      </td>
-      <td align="center">
-        <img src="docs/screenshots/librarypage.jpeg" alt="Echoic Library and Replay" width="210" /><br />
-        <sub><b>Library &amp; Replay</b></sub>
-      </td>
-      <td align="center">
-        <img src="docs/screenshots/settingpage.jpeg" alt="Echoic Settings, Updates and Themes" width="210" /><br />
-        <sub><b>Settings &amp; Themes</b></sub>
-      </td>
-    </tr>
-  </table>
+  <img src="docs/echoic-demo.gif" alt="Echoic App Promo Preview" width="320" />
+  <br />
+  <sub><b>Pure OLED black UI • Fluid swipe gestures • Live synced lyrics • Room Jam multi-speaker sync — all in ~4 MB</b></sub>
 </div>
 
 ---
